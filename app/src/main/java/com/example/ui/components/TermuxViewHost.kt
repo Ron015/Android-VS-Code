@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Typeface
 import android.util.Log
 import android.util.TypedValue
@@ -70,6 +72,7 @@ import com.example.data.terminal.MultiLanguageRunner
 import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxSessionManager
 import com.example.ui.theme.LocalSyntaxPalette
+import com.termux.app.RonTermuxBridge
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -84,6 +87,7 @@ fun TermuxTerminalViewHost(
     activeSessionId: String?,
     fontSizeSp: Int,
     fontChoice: EditorFontChoice,
+    onBootstrapReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSyntaxPalette.current
@@ -103,15 +107,27 @@ fun TermuxTerminalViewHost(
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (!RonTermuxBridge.isBootstrapReady()) {
+            context.findHostActivity()?.let { activity ->
+                RonTermuxBridge.setupBootstrapIfNeeded(activity) {
+                    onBootstrapReady()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(bgArgb, fgArgb, cursorArgb) {
         sessionManager.applyThemeColors(bgArgb, fgArgb, cursorArgb)
     }
 
     var viewHolder by remember { mutableStateOf<TerminalView?>(null) }
+    var lastAppliedFontPx by remember { mutableStateOf(-1) }
+    var lastAppliedTypeface by remember { mutableStateOf<Typeface?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
-            sessionManager.bindTerminalView(null)
+            viewHolder?.let { sessionManager.unbindTerminalView(it) }
             viewHolder = null
         }
     }
@@ -125,8 +141,6 @@ fun TermuxTerminalViewHost(
             tv.isFocusable = true
             tv.isFocusableInTouchMode = true
             tv.setBackgroundColor(bgArgb)
-            tv.setTypeface(typeface)
-            tv.setTextSize(spToPx(ctx, fontSizeSp))
 
             val client = object : TerminalViewClient {
                 override fun onScale(scale: Float): Float {
@@ -175,6 +189,7 @@ fun TermuxTerminalViewHost(
 
                 override fun onEmulatorSet() {
                     sessionManager.applyThemeColors(bgArgb, fgArgb, cursorArgb)
+                    sessionManager.onSessionEmulatorReady(tv.mTermSession)
                     tv.onScreenUpdated()
                 }
 
@@ -207,7 +222,14 @@ fun TermuxTerminalViewHost(
                 }
             }
 
+            // CRITICAL: setTerminalViewClient FIRST, then setTextSize (creates mRenderer), THEN setTypeface!
             tv.setTerminalViewClient(client)
+            val initialPx = spToPx(ctx, fontSizeSp)
+            tv.setTextSize(initialPx)
+            tv.setTypeface(typeface)
+            lastAppliedFontPx = initialPx
+            lastAppliedTypeface = typeface
+
             sessionManager.bindTerminalView(tv)
             sessionManager.getActiveSession()?.let { session ->
                 tv.attachSession(session)
@@ -218,8 +240,15 @@ fun TermuxTerminalViewHost(
         update = { tv ->
             sessionManager.bindTerminalView(tv)
             tv.setBackgroundColor(bgArgb)
-            tv.setTypeface(typeface)
-            tv.setTextSize(spToPx(tv.context, fontSizeSp))
+            val targetPx = spToPx(tv.context, fontSizeSp)
+            if (tv.mRenderer == null || lastAppliedFontPx != targetPx) {
+                tv.setTextSize(targetPx)
+                lastAppliedFontPx = targetPx
+            }
+            if (tv.mRenderer != null && lastAppliedTypeface != typeface) {
+                tv.setTypeface(typeface)
+                lastAppliedTypeface = typeface
+            }
             val targetSession = (activeSessionId?.let { sessionManager.getSession(it) }
                 ?: sessionManager.getActiveSession())
             if (targetSession != null && tv.mTermSession !== targetSession) {
@@ -228,6 +257,15 @@ fun TermuxTerminalViewHost(
             }
         }
     )
+}
+
+private fun Context.findHostActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
 
 private fun spToPx(context: Context, sp: Int): Int {

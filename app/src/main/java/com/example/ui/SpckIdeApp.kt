@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,7 @@ import com.example.ui.components.SimplePathDialog
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.theme.SpckStudioTheme
 import com.example.ui.viewmodel.IdeViewModel
+import com.termux.app.RonTermuxBridge
 import kotlinx.coroutines.launch
 
 @Composable
@@ -355,15 +357,19 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onAddSnippet = viewModel::addCustomSnippet,
                             onDeleteSnippet = viewModel::deleteCustomSnippet,
                             onInstallExtension = { pkg ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.installTermuxPackage(pkg, openPanel = true, runAfterRelativePath = null)
                             },
                             onUninstallExtension = { pkg ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.uninstallTermuxPackage(pkg)
                             },
                             onInstallCustomPackage = { raw ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.installCustomTermuxPackage(raw)
                             },
                             onRunPkgUpdate = {
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.runTermuxPkgUpdate()
                             },
                             onRefreshInstalledExtensions = viewModel::refreshInstalledTermuxPackages,
@@ -640,6 +646,7 @@ private fun IdeTopToolbar(
     onOpenSettings: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
+    val context = LocalContext.current
     var showOverflow by remember { mutableStateOf(false) }
 
     Column(
@@ -775,6 +782,11 @@ private fun IdeTopToolbar(
                         leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
                         text = { Text("Full-Screen Termux Terminal") },
                         onClick = { showOverflow = false; onOpenFullTerminal() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                        text = { Text("Launch Native Termux App") },
+                        onClick = { showOverflow = false; RonTermuxBridge.launchNativeTermuxActivity(context) }
                     )
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null) },

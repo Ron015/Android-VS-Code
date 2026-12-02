@@ -346,14 +346,15 @@ object TermuxRuntimeRegistry {
      * to determine whether a binary is installed and executable.
      */
     fun searchBinDirs(appFilesDir: File): List<File> {
+        val termuxPrefixBin = com.termux.shared.termux.TermuxConstants.TERMUX_BIN_PREFIX_DIR
         val localPrefixBin = File(appFilesDir, "usr/bin")
-        val localHomeBin = File(appFilesDir, "termux_home/.local/bin")
+        val termuxHomeBin = File(com.termux.shared.termux.TermuxConstants.TERMUX_HOME_DIR, ".local/bin")
         val localNpmBin = File(appFilesDir, "usr/local/bin")
         val systemPaths = (System.getenv("PATH") ?: "/system/bin:/system/xbin:/sbin:/vendor/bin")
             .split(':')
             .filter { it.isNotBlank() }
             .map { File(it) }
-        return listOf(localPrefixBin, localHomeBin, localNpmBin) + systemPaths
+        return listOf(termuxPrefixBin, localPrefixBin, termuxHomeBin, localNpmBin).distinctBy { it.absolutePath } + systemPaths
     }
 
     fun isPackageInstalled(pkg: TermuxExtensionPkg, appFilesDir: File): Boolean {

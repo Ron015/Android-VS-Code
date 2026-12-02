@@ -222,6 +222,7 @@ fun BottomTermuxPanel(
                 activeSessionId = terminalState.activeSession?.id,
                 fontSizeSp = terminalState.fontSizeSp,
                 fontChoice = settings.fontChoice,
+                onBootstrapReady = onRestartSession,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
             TermuxExtraKeysBar(
@@ -439,6 +440,7 @@ fun FullScreenTermuxScreen(
                 activeSessionId = terminalState.activeSession?.id,
                 fontSizeSp = terminalState.fontSizeSp,
                 fontChoice = settings.fontChoice,
+                onBootstrapReady = onRestartSession,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
             TermuxExtraKeysBar(

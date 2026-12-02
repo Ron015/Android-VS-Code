@@ -27,3 +27,5 @@ rootProject.name = "RonIDE"
 include(":app")
 include(":terminal-emulator")
 include(":terminal-view")
+include(":termux-shared")
+include(":termux-app")

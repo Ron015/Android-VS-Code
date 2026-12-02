@@ -3,8 +3,12 @@ package com.example.data.terminal
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.example.data.model.TermuxSessionMeta
+import com.termux.shared.shell.TermuxShellEnvironmentClient
+import com.termux.shared.termux.TermuxConstants
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
@@ -46,6 +50,8 @@ class TermuxSessionManager(
     val terminalFontSizeSp: StateFlow<Int> = _terminalFontSizeSp.asStateFlow()
 
     private var activeTerminalViewRef: WeakReference<TerminalView>? = null
+    private val pendingCommands = ConcurrentHashMap<String, MutableList<String>>()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var sessionCounter = 1
 
     private val sessionClient = object : TerminalSessionClient {
@@ -140,6 +146,23 @@ class TermuxSessionManager(
         activeTerminalViewRef = if (view != null) WeakReference(view) else null
     }
 
+    fun unbindTerminalView(view: TerminalView) {
+        if (activeTerminalViewRef?.get() === view) {
+            activeTerminalViewRef = null
+        }
+    }
+
+    fun onSessionEmulatorReady(session: TerminalSession?) {
+        if (session == null) return
+        val queued = pendingCommands.remove(session.mHandle) ?: return
+        if (queued.isEmpty()) return
+        mainHandler.postDelayed({
+            if (session.pid > 0 && session.isRunning) {
+                queued.forEach { cmd -> session.write(cmd) }
+            }
+        }, 250L)
+    }
+
     fun ensureDefaultSession(workingDir: File): TerminalSession {
         val current = getActiveSession()
         if (current != null) return current
@@ -156,39 +179,61 @@ class TermuxSessionManager(
 
     fun createSession(workingDir: File, customName: String? = null): TerminalSession {
         val safeDir = if (workingDir.exists() && workingDir.isDirectory) workingDir else appContext.filesDir
-        val prefixDir = File(appContext.filesDir, "usr").apply { mkdirs() }
-        val prefixBin = File(prefixDir, "bin").apply { mkdirs() }
-        val prefixLib = File(prefixDir, "lib").apply { mkdirs() }
-        val homeDir = File(appContext.filesDir, "termux_home").apply { mkdirs() }
-        val tmpDir = File(prefixDir, "tmp").apply { mkdirs() }
+        val homeDir = TermuxConstants.TERMUX_HOME_DIR.apply { mkdirs() }
+        val prefixDir = TermuxConstants.TERMUX_PREFIX_DIR
+        val prefixBin = TermuxConstants.TERMUX_BIN_PREFIX_DIR
+        val prefixLib = TermuxConstants.TERMUX_LIB_PREFIX_DIR
+        val tmpDir = if (File(prefixBin, "bash").exists()) {
+            TermuxConstants.TERMUX_TMP_PREFIX_DIR.apply { mkdirs() }
+        } else {
+            appContext.cacheDir
+        }
 
-        val shellPath = resolveShellExecutable(prefixBin)
-        val pathEnv = "${prefixBin.absolutePath}:${homeDir.absolutePath}/.local/bin:/system/bin:/system/xbin:/sbin:/vendor/bin"
-        val env = arrayOf(
-            "TERM=xterm-256color",
-            "COLORTERM=truecolor",
-            "PREFIX=${prefixDir.absolutePath}",
-            "HOME=${homeDir.absolutePath}",
-            "PWD=${safeDir.absolutePath}",
-            "TMPDIR=${tmpDir.absolutePath}",
-            "LANG=en_US.UTF-8",
-            "PATH=$pathEnv",
-            "LD_LIBRARY_PATH=${prefixLib.absolutePath}",
-            "USER=ron",
-            "RONIDE_PROJECT=${safeDir.absolutePath}"
-        )
-        val shellName = File(shellPath).name
-        val args = arrayOf("-$shellName")
+        val isFailSafe = !File(prefixBin, "bash").exists() && !File(prefixBin, "sh").exists()
+        val envClient = TermuxShellEnvironmentClient()
+        val baseEnv = runCatching {
+            envClient.buildEnvironment(appContext, isFailSafe, safeDir.absolutePath)
+        }.getOrElse { emptyArray() }
+
+        val envMap = linkedMapOf<String, String>()
+        baseEnv.forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx > 0) {
+                envMap[entry.substring(0, idx)] = entry.substring(idx + 1)
+            }
+        }
+        envMap["TERM"] = "xterm-256color"
+        envMap["COLORTERM"] = "truecolor"
+        envMap["LANG"] = "en_US.UTF-8"
+        envMap["HOME"] = homeDir.absolutePath
+        envMap["PREFIX"] = prefixDir.absolutePath
+        envMap["TMPDIR"] = tmpDir.absolutePath
+        envMap["PWD"] = safeDir.absolutePath
+        envMap["RONIDE_PROJECT"] = safeDir.absolutePath
+        envMap["PATH"] = "${prefixBin.absolutePath}:${homeDir.absolutePath}/.local/bin:/system/bin:/system/xbin:/sbin:/vendor/bin"
+        if (prefixLib.isDirectory) {
+            envMap["LD_LIBRARY_PATH"] = prefixLib.absolutePath
+        }
+        val aptConf = File(prefixDir, "etc/apt/apt.conf.d/99-ronide.conf")
+        if (aptConf.exists()) {
+            envMap["APT_CONFIG"] = aptConf.absolutePath
+        }
+        envMap["DPKG_ADMINDIR"] = File(prefixDir, "var/lib/dpkg").absolutePath
+        // Avoid stale LD_PRELOAD pointing at non-existent libtermux-exec.so
+        envMap.remove("LD_PRELOAD")
+
+        val env = envMap.entries.map { "${it.key}=${it.value}" }.toTypedArray()
+        val launch = resolveShellLaunch(prefixBin, envMap)
 
         val session = TerminalSession(
-            shellPath,
+            launch.executable,
             safeDir.absolutePath,
-            args,
+            launch.args,
             env,
             TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
             sessionClient
         )
-        val label = customName ?: "sh ${sessionCounter++}"
+        val label = customName ?: "${launch.displayName} ${sessionCounter++}"
         session.mSessionName = label
 
         sessionsMap[session.mHandle] = session
@@ -214,10 +259,14 @@ class TermuxSessionManager(
         if (active != null) {
             val oldId = active.mHandle
             val oldTitle = active.mSessionName
+            val carriedCommands = pendingCommands.remove(oldId)
             runCatching { active.finishIfRunning() }
             sessionsMap.remove(oldId)
             _sessionList.update { it.filterNot { m -> m.id == oldId } }
-            createSession(workingDir, oldTitle)
+            val created = createSession(workingDir, oldTitle)
+            if (!carriedCommands.isNullOrEmpty()) {
+                pendingCommands.getOrPut(created.mHandle) { mutableListOf() }.addAll(carriedCommands)
+            }
         } else {
             createSession(workingDir)
         }
@@ -240,15 +289,20 @@ class TermuxSessionManager(
 
     fun writeToActiveSession(text: String) {
         val session = getActiveSession() ?: return
-        if (session.isRunning) {
+        if (session.pid > 0 && session.isRunning) {
             session.write(text)
+        } else if (session.pid == 0) {
+            pendingCommands.getOrPut(session.mHandle) { mutableListOf() }.add(text)
         }
     }
 
     fun runCommandInActiveSession(command: String, fallbackWorkingDir: File) {
         val session = ensureDefaultSession(fallbackWorkingDir)
-        if (session.isRunning) {
-            session.write(if (command.endsWith("\n")) command else "$command\n")
+        val line = if (command.endsWith("\n")) command else "$command\n"
+        if (session.pid > 0 && session.isRunning) {
+            session.write(line)
+        } else if (session.pid == 0) {
+            pendingCommands.getOrPut(session.mHandle) { mutableListOf() }.add(line)
         }
     }
 
@@ -343,13 +397,53 @@ class TermuxSessionManager(
         _activeSessionId.value = null
     }
 
-    private fun resolveShellExecutable(prefixBin: File): String {
-        val candidates = listOf(
-            File(prefixBin, "bash").absolutePath,
-            File(prefixBin, "sh").absolutePath,
-            "/system/bin/sh",
-            "/bin/sh"
-        )
-        return candidates.firstOrNull { File(it).let { f -> f.exists() && f.canExecute() } } ?: "/system/bin/sh"
+    private data class ShellLaunch(
+        val executable: String,
+        val args: Array<String>,
+        val displayName: String
+    )
+
+    private fun resolveShellLaunch(prefixBin: File, envMap: Map<String, String>): ShellLaunch {
+        val bashFile = File(prefixBin, "bash")
+        if (bashFile.exists()) {
+            val bashPath = bashFile.absolutePath
+            if (probeCommand(listOf(bashPath, "-c", "true"), envMap)) {
+                return ShellLaunch(bashPath, arrayOf("-bash"), "bash")
+            }
+            val linker = if (android.os.Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && File("/system/bin/linker64").exists()) {
+                "/system/bin/linker64"
+            } else {
+                "/system/bin/linker"
+            }
+            if (File(linker).exists() && probeCommand(listOf(linker, bashPath, "-c", "true"), envMap)) {
+                return ShellLaunch(linker, arrayOf(linker, bashPath, "-i"), "bash")
+            }
+        }
+
+        val shFile = File(prefixBin, "sh")
+        if (shFile.exists()) {
+            val shPath = shFile.absolutePath
+            if (probeCommand(listOf(shPath, "-c", "true"), envMap)) {
+                return ShellLaunch(shPath, arrayOf("-sh"), "sh")
+            }
+        }
+
+        return ShellLaunch("/system/bin/sh", arrayOf("-sh"), "sh")
+    }
+
+    private fun probeCommand(command: List<String>, envMap: Map<String, String>): Boolean {
+        return runCatching {
+            val pb = ProcessBuilder(command)
+            pb.environment().putAll(envMap)
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            val finished = proc.waitFor(700L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                false
+            } else {
+                proc.exitValue() == 0
+            }
+        }.getOrDefault(false)
     }
 }

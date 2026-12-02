@@ -20,6 +20,14 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
+    manifestPlaceholders["TERMUX_APP_NAME"] = "Termux"
+    manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
+    manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"
+    manifestPlaceholders["TERMUX_FLOAT_APP_NAME"] = "Termux:Float"
+    manifestPlaceholders["TERMUX_STYLING_APP_NAME"] = "Termux:Styling"
+    manifestPlaceholders["TERMUX_TASKER_APP_NAME"] = "Termux:Tasker"
+    manifestPlaceholders["TERMUX_WIDGET_APP_NAME"] = "Termux:Widget"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -68,6 +76,11 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -79,6 +92,10 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+configurations.all {
+  exclude(group = "com.google.guava", module = "listenablefuture")
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -126,6 +143,8 @@ dependencies {
   implementation(libs.okhttp)
   implementation(project(":terminal-emulator"))
   implementation(project(":terminal-view"))
+  implementation(project(":termux-shared"))
+  implementation(project(":termux-app"))
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
