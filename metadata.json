@@ -1,0 +1,6 @@
+{
+  "name": "Spck Studio",
+  "description": "Mobile web development IDE and Git client with multi-language syntax highlighting, Emmet, live HTML/CSS/JS/Markdown preview, JS console, and project templates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
