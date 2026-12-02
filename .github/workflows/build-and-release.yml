@@ -1,146 +1,105 @@
-name: Build APK & Release
+name: Build & Release ronide APK
 
 on:
   push:
     branches:
       - main
-      - master
     tags:
-      - "v*"
+      - 'v*'
   pull_request:
     branches:
       - main
-      - master
   workflow_dispatch:
     inputs:
-      create_release:
-        description: "Publish a GitHub Release with the compiled APKs"
-        type: boolean
-        default: true
-      tag_name:
-        description: "Release tag (e.g. v1.0.0). Leave empty for auto-tag."
-        type: string
+      release_tag:
+        description: 'Optional tag to publish a GitHub Release (e.g. v1.0.0)'
         required: false
-        default: ""
-      release_name:
-        description: "Release title (optional)"
-        type: string
-        required: false
-        default: ""
-      prerelease:
-        description: "Mark as pre-release"
-        type: boolean
-        default: false
+        default: 'v1.0.0'
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build Android APK
+  assemble-apk:
+    name: Assemble Android Java APK (API 23-35)
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: "21"
+          distribution: 'temurin'
+          java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Set up Gradle
+      - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
 
-      - name: Prepare signing keystores
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Configure google-services.json
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" ]; then
+            echo "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 --decode > app/google-services.json
+            echo "Loaded real Firebase google-services.json from repository secret."
+          elif [ ! -f app/google-services.json ]; then
+            cp app/google-services.json.template app/google-services.json
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 secret not set. Using google-services.json.template for CI APK compilation."
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "Using production upload keystore from GitHub Secrets."
-            echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
-          else
-            echo "::notice::KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets not set; generating a temporary keystore for this build."
-            TEMP_PASS="ronide-ci-build-key"
-            keytool -genkeypair -v \
-              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
-              -storepass "${TEMP_PASS}" \
-              -keypass "${TEMP_PASS}" \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 3650 \
-              -dname "CN=RonIDE, OU=CI, O=RonIDE, L=Unknown, ST=Unknown, C=US"
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-          fi
+      - name: Assemble Debug & Release APKs
+        run: gradle assembleDebug assembleRelease --stacktrace
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build Release and Debug APKs
-        run: ./gradlew :app:assembleRelease :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare release artifacts
-        id: meta
+      - name: Sign Release APK (if Keystore Secrets Configured)
+        id: sign_apk
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          else
-            TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk release-artifacts/ronide-debug.apk
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="release-artifacts/ronide-release.apk"
+
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -f "$UNSIGNED_APK" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release-keystore.jks
+            BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+            "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" aligned-release.apk
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks release-keystore.jks \
+              --ks-pass "pass:${{ secrets.KEYSTORE_PASSWORD }}" \
+              --ks-key-alias "${{ secrets.KEY_ALIAS }}" \
+              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
+              --out "$SIGNED_APK" \
+              aligned-release.apk
+            "$BUILD_TOOLS_DIR/apksigner" verify "$SIGNED_APK"
+            rm -f release-keystore.jks aligned-release.apk
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "$UNSIGNED_APK" ]; then
+            cp "$UNSIGNED_APK" release-artifacts/ronide-release-unsigned.apk
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-          TITLE="${{ inputs.release_name }}"
-          if [ -z "$TITLE" ]; then
-            TITLE="RonIDE ${TAG}"
-          fi
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd release-artifacts
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
-
-          mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/RonIDE-${TAG}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/RonIDE-${TAG}-debug.apk"
-
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh dist/
-
-      - name: Upload APK build artifacts
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RonIDE-${{ steps.meta.outputs.tag }}-apks
-          path: dist/*
+          name: ronide-apks
+          path: release-artifacts/*
           retention-days: 30
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: ${{ steps.meta.outputs.title }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          name: RonRemote ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
           generate_release_notes: true
-          prerelease: ${{ inputs.prerelease == true }}
           files: |
-            dist/RonIDE-*-release.apk
-            dist/RonIDE-*-debug.apk
-            dist/SHA256SUMS.txt
+            release-artifacts/*.apk
+            release-artifacts/SHA256SUMS.txt
