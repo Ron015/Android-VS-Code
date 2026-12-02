@@ -52,7 +52,7 @@ RonIDE/
 
 ## GitHub Actions APK Build & Release
 
-The workflow at `.github/workflows/build-and-release.yml` compiles both release and debug APKs and publishes GitHub Releases automatically.
+The workflow at `.github/workflows/build-and-release.yml` runs on `ubuntu-latest` using system Gradle 9.3.1 with Gradle build/configuration caching and Android SDK caching for fast incremental builds, compiling both release and debug APKs and publishing GitHub Releases automatically.
 
 ### Trigger a Release
 
