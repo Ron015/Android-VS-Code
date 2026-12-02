@@ -28,7 +28,8 @@ class ProjectFileRepository(private val context: Context) {
     companion object {
         const val META_FILE = ".spck_project.json"
         const val GIT_DIR = ".spck_git"
-        private val IGNORED_NAMES = setOf(META_FILE, GIT_DIR, ".git", "__MACOSX")
+        const val HISTORY_DIR = ".spck_history"
+        private val IGNORED_NAMES = setOf(META_FILE, GIT_DIR, HISTORY_DIR, ".git", "__MACOSX")
     }
 
     suspend fun ensureDefaultProject(): ProjectInfo = withContext(Dispatchers.IO) {

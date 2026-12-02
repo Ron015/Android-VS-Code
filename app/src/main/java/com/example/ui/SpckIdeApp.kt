@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -68,11 +70,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.WorkspaceOverlay
 import com.example.ui.components.CodeEditorPane
 import com.example.ui.components.CommandPaletteDialog
+import com.example.ui.components.CommitDiffViewerScreen
 import com.example.ui.components.DiffViewerScreen
 import com.example.ui.components.DrawerWorkspace
+import com.example.ui.components.GitHubHubScreen
 import com.example.ui.components.JsLabScreen
 import com.example.ui.components.LivePreviewScreen
+import com.example.ui.components.LocalHistoryScreen
 import com.example.ui.components.OpenTabsBar
+import com.example.ui.components.PatchDiffViewerScreen
+import com.example.ui.components.RevisionDiffViewerScreen
 import com.example.ui.components.SettingsScreen
 import com.example.ui.components.SimplePathDialog
 import com.example.ui.theme.LocalSyntaxPalette
@@ -144,9 +151,95 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 )
             }
 
+            is WorkspaceOverlay.CommitDiff -> {
+                CommitDiffViewerScreen(
+                    commit = overlay.commit,
+                    diffs = overlay.diffs,
+                    settings = state.settings,
+                    onBack = viewModel::closeOverlay,
+                    onRevert = { viewModel.gitRevertCommit(overlay.commit) },
+                    onResetSoft = { viewModel.gitResetToCommit(overlay.commit.hash, hard = false) },
+                    onResetHard = { viewModel.gitResetToCommit(overlay.commit.hash, hard = true) }
+                )
+            }
+
+            is WorkspaceOverlay.PatchDiff -> {
+                PatchDiffViewerScreen(
+                    title = overlay.title,
+                    subtitle = overlay.subtitle,
+                    files = overlay.files,
+                    settings = state.settings,
+                    onBack = viewModel::openGitHubHub
+                )
+            }
+
+            is WorkspaceOverlay.RevisionDiff -> {
+                RevisionDiffViewerScreen(
+                    revision = overlay.revision,
+                    currentContent = overlay.currentContent,
+                    settings = state.settings,
+                    onRestore = { viewModel.restoreLocalRevision(overlay.revision) },
+                    onBack = viewModel::openLocalHistory
+                )
+            }
+
+            is WorkspaceOverlay.LocalHistory -> {
+                LocalHistoryScreen(
+                    revisions = state.localRevisions,
+                    activeFilePath = state.activeTabPath,
+                    onBack = viewModel::closeOverlay,
+                    onCreateManualSnapshot = viewModel::createManualSnapshot,
+                    onInspectDiff = viewModel::inspectLocalRevisionDiff,
+                    onRestoreRevision = viewModel::restoreLocalRevision,
+                    onDeleteRevision = viewModel::deleteLocalRevision,
+                    onClearHistory = viewModel::clearLocalHistory
+                )
+            }
+
+            is WorkspaceOverlay.GitHubHub -> {
+                GitHubHubScreen(
+                    hubState = state.gitHubHub,
+                    gitState = state.gitState,
+                    activeProjectName = state.activeProject?.name ?: "ronide-project",
+                    activeFileName = state.activeTab?.name,
+                    onBack = viewModel::closeOverlay,
+                    onRefreshAll = viewModel::refreshGitHubHubAll,
+                    onAddAccount = viewModel::addGitHubAccount,
+                    onSelectAccount = viewModel::selectGitHubAccount,
+                    onRemoveAccount = viewModel::removeGitHubAccount,
+                    onCreateRepo = viewModel::createGitHubRepo,
+                    onCloneRepo = { url, branch -> viewModel.gitCloneRepository(url, branch) },
+                    onLinkRemote = { url ->
+                        viewModel.gitSetRemote(url)
+                        viewModel.refreshGitHubHubAll()
+                    },
+                    onForkCurrentRemote = viewModel::forkCurrentRemoteRepo,
+                    onLoadPrs = viewModel::loadPullRequests,
+                    onCreatePr = viewModel::createPullRequest,
+                    onOpenPrDiff = viewModel::openPullRequestDiff,
+                    onMergePr = viewModel::mergePullRequest,
+                    onTogglePrState = viewModel::togglePullRequestState,
+                    onLoadRemoteCommits = viewModel::loadRemoteCommits,
+                    onOpenRemoteCommitDiff = viewModel::openRemoteCommitDiff,
+                    onDispatchWorkflow = viewModel::dispatchWorkflow,
+                    onRerunWorkflow = viewModel::rerunWorkflow,
+                    onCancelWorkflow = viewModel::cancelWorkflow,
+                    onCreateWorkflowTemplate = viewModel::createWorkflowTemplateFile,
+                    onLoadIssues = viewModel::loadIssues,
+                    onCreateIssue = viewModel::createIssue,
+                    onToggleIssueState = viewModel::toggleIssueState,
+                    onCommentIssue = viewModel::commentOnIssue,
+                    onCreateRelease = viewModel::createRelease,
+                    onPublishActiveFileAsGist = viewModel::publishActiveFileAsGist
+                )
+            }
+
             is WorkspaceOverlay.Settings -> {
                 SettingsScreen(
                     settings = state.settings,
+                    gitHubAccountCount = state.gitHubHub.accounts.size,
+                    activeGitHubUsername = state.gitHubHub.activeAccount?.username,
+                    onOpenGitHubHub = viewModel::openGitHubHub,
                     onUpdateSettings = viewModel::updateSettings,
                     onBack = viewModel::closeOverlay
                 )
@@ -207,19 +300,34 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openDiffViewer(change)
                             },
+                            onGitOpenCommitDiff = { commit ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openLocalCommitDiff(commit)
+                            },
                             onGitDiscardChange = viewModel::gitDiscardChange,
                             onGitCreateBranch = viewModel::gitCreateBranch,
                             onGitCheckoutBranch = viewModel::gitCheckoutBranch,
                             onGitMergeBranch = viewModel::gitMergeBranch,
                             onGitSetRemote = viewModel::gitSetRemote,
-                            onGitPull = viewModel::gitPullRemote,
-                            onGitPush = viewModel::gitPushRemote,
+                            onGitPull = { ff -> viewModel.gitPullRemote(ff) },
+                            onGitPush = { msg, force -> viewModel.gitPushRemote(msg, force) },
+                            onGitStashSave = viewModel::gitStashSave,
+                            onGitStashPop = viewModel::gitStashPop,
+                            onGitStashDrop = viewModel::gitStashDrop,
                             onInsertSnippet = { snippet ->
                                 viewModel.insertSnippet(snippet)
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                             },
                             onAddSnippet = viewModel::addCustomSnippet,
                             onDeleteSnippet = viewModel::deleteCustomSnippet,
+                            onOpenGitHubHub = {
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openGitHubHub()
+                            },
+                            onOpenLocalHistory = {
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openLocalHistory()
+                            },
                             onOpenJsLab = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openJsLab()
@@ -238,7 +346,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             topBar = {
                                 IdeTopToolbar(
-                                    projectName = state.activeProject?.name ?: "Spck Studio",
+                                    projectName = state.activeProject?.name ?: "RonIDE",
                                     branchName = if (state.gitState.isInitialized) state.gitState.currentBranch else null,
                                     canUndo = state.activeTab?.undoStack?.isNotEmpty() == true,
                                     canRedo = state.activeTab?.redoStack?.isNotEmpty() == true,
@@ -252,6 +360,8 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onSave = viewModel::saveActiveFile,
                                     onFormat = viewModel::formatActiveFile,
                                     onOpenJsLab = viewModel::openJsLab,
+                                    onOpenGitHubHub = viewModel::openGitHubHub,
+                                    onOpenLocalHistory = viewModel::openLocalHistory,
                                     onExportZip = {
                                         val fileName = "${state.activeProject?.name?.replace(" ", "_") ?: "project"}.zip"
                                         exportZipLauncher.launch(fileName)
@@ -354,6 +464,11 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 onToggleWordWrap = { viewModel.updateSettings { it.copy(wordWrap = !it.wordWrap) } },
                 onExpandEmmet = viewModel::triggerEmmetExpand,
                 onOpenJsLab = viewModel::openJsLab,
+                onOpenGitHubHub = viewModel::openGitHubHub,
+                onOpenLocalHistory = viewModel::openLocalHistory,
+                onSaveSnapshot = { viewModel.createManualSnapshot() },
+                onGitFastForwardPull = { viewModel.gitPullRemote(fastForwardOnly = true) },
+                onGitStashChanges = { viewModel.gitStashSave() },
                 onOpenSettings = viewModel::openSettings,
                 onSelectTheme = { theme -> viewModel.updateSettings { it.copy(theme = theme) } },
                 onNewFile = { showQuickNewFileDialog = true }
@@ -391,6 +506,8 @@ private fun IdeTopToolbar(
     onSave: () -> Unit,
     onFormat: () -> Unit,
     onOpenJsLab: () -> Unit,
+    onOpenGitHubHub: () -> Unit,
+    onOpenLocalHistory: () -> Unit,
     onExportZip: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -529,6 +646,16 @@ private fun IdeTopToolbar(
                         leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
                         text = { Text("Format / Beautify Code") },
                         onClick = { showOverflow = false; onFormat() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null) },
+                        text = { Text("GitHub Studio Hub") },
+                        onClick = { showOverflow = false; onOpenGitHubHub() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                        text = { Text("Local File History") },
+                        onClick = { showOverflow = false; onOpenLocalHistory() }
                     )
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },

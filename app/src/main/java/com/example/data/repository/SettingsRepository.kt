@@ -13,6 +13,7 @@ import com.example.data.model.CodeSnippet
 import com.example.data.model.EditorFontChoice
 import com.example.data.model.EditorSettings
 import com.example.data.model.EditorThemeId
+import com.example.data.model.GitHubAccount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -41,6 +42,8 @@ class SettingsRepository(private val context: Context) {
         val GIT_TOKEN = stringPreferencesKey("git_token")
         val CUSTOM_SNIPPETS = stringPreferencesKey("custom_snippets_json")
         val LAST_PROJECT_ID = stringPreferencesKey("last_project_id")
+        val GITHUB_ACCOUNTS = stringPreferencesKey("github_accounts_json")
+        val ACTIVE_GITHUB_ACCOUNT_ID = stringPreferencesKey("active_github_account_id")
     }
 
     val settingsFlow: Flow<EditorSettings> = context.spckDataStore.data.map { prefs ->
@@ -91,6 +94,34 @@ class SettingsRepository(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    val gitHubAccountsFlow: Flow<List<GitHubAccount>> = context.spckDataStore.data.map { prefs ->
+        val raw = prefs[Keys.GITHUB_ACCOUNTS] ?: return@map emptyList()
+        runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        GitHubAccount(
+                            id = obj.getString("id"),
+                            label = obj.optString("label", ""),
+                            username = obj.optString("username", ""),
+                            displayName = obj.optString("displayName", ""),
+                            email = obj.optString("email", ""),
+                            avatarUrl = obj.optString("avatarUrl", ""),
+                            token = obj.optString("token", ""),
+                            addedAt = obj.optLong("addedAt", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    val activeGitHubAccountIdFlow: Flow<String?> = context.spckDataStore.data.map {
+        it[Keys.ACTIVE_GITHUB_ACCOUNT_ID]
     }
 
     suspend fun updateSettings(transform: (EditorSettings) -> EditorSettings) {
@@ -153,5 +184,31 @@ class SettingsRepository(private val context: Context) {
             )
         }
         context.spckDataStore.edit { it[Keys.CUSTOM_SNIPPETS] = arr.toString() }
+    }
+
+    suspend fun saveGitHubAccounts(accounts: List<GitHubAccount>) {
+        val arr = JSONArray()
+        accounts.forEach { acc ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", acc.id)
+                    put("label", acc.label)
+                    put("username", acc.username)
+                    put("displayName", acc.displayName)
+                    put("email", acc.email)
+                    put("avatarUrl", acc.avatarUrl)
+                    put("token", acc.token)
+                    put("addedAt", acc.addedAt)
+                }
+            )
+        }
+        context.spckDataStore.edit { it[Keys.GITHUB_ACCOUNTS] = arr.toString() }
+    }
+
+    suspend fun setActiveGitHubAccountId(accountId: String?) {
+        context.spckDataStore.edit { prefs ->
+            if (accountId == null) prefs.remove(Keys.ACTIVE_GITHUB_ACCOUNT_ID)
+            else prefs[Keys.ACTIVE_GITHUB_ACCOUNT_ID] = accountId
+        }
     }
 }

@@ -1,6 +1,6 @@
 {
-  "name": "Spck Studio",
-  "description": "Mobile web development IDE and Git client with multi-language syntax highlighting, Emmet, live HTML/CSS/JS/Markdown preview, JS console, and project templates.",
+  "name": "RonIDE",
+  "description": "Mobile code editor, web IDE, and full GitHub client with 40+ languages, Emmet, live HTML/CSS/JS/Markdown preview, multi-account GitHub Hub, Workflows, and local file history.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -7,6 +7,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.git.GitEngine
+import com.example.data.git.GitHubApiClient
+import com.example.data.git.LocalHistoryStore
 import com.example.data.model.CodeLanguage
 import com.example.data.model.CodeSnippet
 import com.example.data.model.CompletionItem
@@ -16,8 +18,14 @@ import com.example.data.model.DiagnosticIssue
 import com.example.data.model.DrawerTab
 import com.example.data.model.EditorSettings
 import com.example.data.model.FileNode
+import com.example.data.model.GitCommit
 import com.example.data.model.GitFileChange
+import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubMergeMethod
+import com.example.data.model.GitHubPullRequest
+import com.example.data.model.GitHubRemoteCommit
 import com.example.data.model.GitRepoState
+import com.example.data.model.LocalFileRevision
 import com.example.data.model.OpenTab
 import com.example.data.model.ProjectInfo
 import com.example.data.model.ProjectTemplate
@@ -25,6 +33,9 @@ import com.example.data.model.SearchMatch
 import com.example.data.model.WorkspaceOverlay
 import com.example.data.repository.ProjectFileRepository
 import com.example.data.repository.SettingsRepository
+import com.example.data.templates.WorkflowTemplateItem
+import com.example.data.terminal.MultiLanguageRunner
+import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.editor.EmmetAndCompletion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -64,16 +75,19 @@ data class IdeUiState(
     val showCommandPalette: Boolean = false,
     val overlay: WorkspaceOverlay = WorkspaceOverlay.None,
     val consoleLogs: List<ConsoleEntry> = emptyList(),
-    val jsLabCode: String = """// Spck JavaScript Lab — Instant Sandbox
+    val jsLabCode: String = """// RonIDE JavaScript Lab — Instant Sandbox
 const greet = (name) => `Hello from ${'$'}{name}!`;
-console.log(greet('Spck Studio'));
+console.log(greet('RonIDE'));
 
 const scores = [88, 94, 100, 79];
 const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
 console.info('Average score:', avg.toFixed(1));
 """,
     val statusMessage: String? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val localRevisions: List<LocalFileRevision> = emptyList(),
+    val gitHubHub: GitHubHubState = GitHubHubState(),
+    val terminal: TerminalUiState = TerminalUiState()
 ) {
     val activeTab: OpenTab? get() = openTabs.firstOrNull { it.relativePath == activeTabPath }
     val allSnippets: List<CodeSnippet> get() = customSnippets + EmmetAndCompletion.builtInSnippets
@@ -83,10 +97,24 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     val fileRepository = ProjectFileRepository(application)
     private val settingsRepository = SettingsRepository(application)
-    private val gitEngine = GitEngine(fileRepository)
+    private val gitHubApi = GitHubApiClient()
+    private val gitEngine = GitEngine(fileRepository, gitHubApi)
+    private val localHistoryStore = LocalHistoryStore(fileRepository)
 
     private val _uiState = MutableStateFlow(IdeUiState())
     val uiState: StateFlow<IdeUiState> = _uiState.asStateFlow()
+
+    private val terminalController = TerminalController(
+        fileRepo = fileRepository,
+        uiState = _uiState,
+        scope = viewModelScope,
+        onRefreshWorkspace = {
+            reloadOpenTabsFromDisk()
+            refreshTreeAndGit()
+        },
+        onOpenFile = { path -> openFile(path) },
+        onToast = { msg -> showToast(msg) }
+    )
 
     private var diagnosticsJob: Job? = null
     private var consoleIdSeq = 1L
@@ -103,8 +131,29 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(customSnippets = snippets) }
                 }
             }
+            launch {
+                settingsRepository.gitHubAccountsFlow.collect { accounts ->
+                    _uiState.update { s -> s.copy(gitHubHub = s.gitHubHub.copy(accounts = accounts)) }
+                }
+            }
+            launch {
+                settingsRepository.activeGitHubAccountIdFlow.collect { id ->
+                    _uiState.update { s -> s.copy(gitHubHub = s.gitHubHub.copy(activeAccountId = id)) }
+                }
+            }
             bootstrapWorkspace()
         }
+    }
+
+    private fun effectiveGitHubToken(override: String = ""): String {
+        if (override.isNotBlank()) return override.trim()
+        return _uiState.value.gitHubHub.activeAccount?.token?.ifBlank { null }
+            ?: _uiState.value.settings.gitToken
+    }
+
+    private fun effectiveAuthorName(): String {
+        val acc = _uiState.value.gitHubHub.activeAccount
+        return acc?.displayName?.ifBlank { acc.username } ?: _uiState.value.settings.gitAuthorName
     }
 
     private suspend fun bootstrapWorkspace() {
@@ -146,12 +195,14 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             ?: allFiles.firstOrNull { it.endsWith(".md", ignoreCase = true) || it.endsWith(".svg", ignoreCase = true) }
             ?: allFiles.firstOrNull()
 
+        val revisions = localHistoryStore.listRevisions(project.id)
         _uiState.update {
             it.copy(
                 projects = projects,
                 activeProject = project,
                 fileTree = tree,
                 gitState = gitState,
+                localRevisions = revisions,
                 openTabs = emptyList(),
                 activeTabPath = null,
                 globalSearchResults = emptyList(),
@@ -337,7 +388,9 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val text = active.content.text
         val cursor = active.content.selection.start.coerceIn(0, text.length)
         val before = text.substring(0, cursor)
-        val tokenLen = before.takeLastWhile { it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*') }.length
+        val tokenLen = before.takeLastWhile {
+            it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*', '@', '$', '<', '?')
+        }.length
         val replaceStart = (cursor - tokenLen).coerceAtLeast(0)
         val updatedText = text.substring(0, replaceStart) + item.insertText + text.substring(cursor)
         val targetCursor = (replaceStart + item.insertText.length - item.cursorOffsetFromEnd).coerceIn(0, updatedText.length)
@@ -396,12 +449,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val lineEnd = text.indexOf('\n', cursor).let { if (it == -1) text.length else it }
         val line = text.substring(lineStart, lineEnd)
 
-        val prefix = when (active.language) {
-            CodeLanguage.PYTHON, CodeLanguage.SHELL -> "# "
-            CodeLanguage.HTML, CodeLanguage.XML, CodeLanguage.SVG -> "<!-- "
-            else -> "// "
-        }
-        val suffix = if (prefix == "<!-- ") " -->" else ""
+        val prefix = "${active.language.lineComment} "
+        val suffix = if (active.language.commentSuffix.isNotEmpty()) " ${active.language.commentSuffix}" else ""
         val trimmed = line.trimStart()
         val leadingSpaces = line.takeWhile { it == ' ' || it == '\t' }
 
@@ -460,7 +509,14 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun formatActiveFile() {
+        val projectId = _uiState.value.activeProject?.id
         val active = _uiState.value.activeTab ?: return
+        if (projectId != null) {
+            viewModelScope.launch {
+                val revs = localHistoryStore.recordSnapshot(projectId, active.relativePath, active.content.text, "Pre-Format")
+                _uiState.update { it.copy(localRevisions = revs) }
+            }
+        }
         val formatted = EmmetAndCompletion.formatCode(
             code = active.content.text,
             language = active.language,
@@ -487,8 +543,10 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val active = _uiState.value.activeTab ?: return
         viewModelScope.launch {
             fileRepository.writeFile(projectId, active.relativePath, active.content.text)
+            val revs = localHistoryStore.recordSnapshot(projectId, active.relativePath, active.content.text, "Manual Save")
             _uiState.update { state ->
                 state.copy(
+                    localRevisions = revs,
                     openTabs = state.openTabs.map {
                         if (it.relativePath == active.relativePath) it.copy(savedContent = it.content.text) else it
                     }
@@ -503,11 +561,14 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val projectId = _uiState.value.activeProject?.id ?: return
         val dirtyTabs = _uiState.value.openTabs.filter { it.isDirty }
         if (dirtyTabs.isEmpty()) return
+        var latestRevs = _uiState.value.localRevisions
         dirtyTabs.forEach { tab ->
             fileRepository.writeFile(projectId, tab.relativePath, tab.content.text)
+            latestRevs = localHistoryStore.recordSnapshot(projectId, tab.relativePath, tab.content.text, "Auto-Save")
         }
         _uiState.update { state ->
             state.copy(
+                localRevisions = latestRevs,
                 openTabs = state.openTabs.map { it.copy(savedContent = it.content.text) }
             )
         }
@@ -580,6 +641,12 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteFileOrFolder(relativePath: String) {
         val projectId = _uiState.value.activeProject?.id ?: return
         viewModelScope.launch {
+            val fileObj = fileRepository.resolveProjectFile(projectId, relativePath)
+            if (fileObj != null && fileObj.isFile) {
+                val backupContent = runCatching { fileObj.readText() }.getOrDefault("")
+                val revs = localHistoryStore.recordSnapshot(projectId, relativePath, backupContent, "Pre-Delete")
+                _uiState.update { it.copy(localRevisions = revs) }
+            }
             fileRepository.deleteFileOrFolder(projectId, relativePath)
             _uiState.update { state ->
                 val remaining = state.openTabs.filterNot {
@@ -791,6 +858,10 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun gitDiscardChange(change: GitFileChange) {
         val projectId = _uiState.value.activeProject?.id ?: return
         viewModelScope.launch {
+            if (change.newContent.isNotEmpty()) {
+                val revs = localHistoryStore.recordSnapshot(projectId, change.relativePath, change.newContent, "Pre-Discard")
+                _uiState.update { it.copy(localRevisions = revs) }
+            }
             val gitState = gitEngine.discardChange(projectId, change)
             reloadOpenTabsFromDisk()
             _uiState.update { it.copy(gitState = gitState, overlay = WorkspaceOverlay.None) }
@@ -801,7 +872,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun gitCommit(message: String) {
         val projectId = _uiState.value.activeProject?.id ?: return
-        val author = _uiState.value.settings.gitAuthorName
+        val author = effectiveAuthorName()
         viewModelScope.launch {
             saveAllOpenTabs()
             gitEngine.commit(projectId, message, author)
@@ -811,6 +882,83 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                     showToast("Committed to ${gitState.currentBranch}")
                 }
                 .onFailure { showToast(it.message ?: "Commit failed") }
+        }
+    }
+
+    fun openLocalCommitDiff(commit: GitCommit) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val diffs = gitEngine.getCommitFileDiffs(projectId, commit)
+            _uiState.update { it.copy(overlay = WorkspaceOverlay.CommitDiff(commit, diffs)) }
+        }
+    }
+
+    fun gitRevertCommit(commit: GitCommit) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val author = effectiveAuthorName()
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            gitEngine.revertCommit(projectId, commit, author)
+                .onSuccess { gitState ->
+                    reloadOpenTabsFromDisk()
+                    _uiState.update { it.copy(gitState = gitState, overlay = WorkspaceOverlay.None) }
+                    refreshTreeAndGit()
+                    showToast("Reverted commit ${commit.hash}")
+                }
+                .onFailure { showToast(it.message ?: "Revert failed") }
+        }
+    }
+
+    fun gitResetToCommit(commitHash: String, hard: Boolean) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            gitEngine.resetToCommit(projectId, commitHash, hard)
+                .onSuccess { gitState ->
+                    if (hard) reloadOpenTabsFromDisk()
+                    _uiState.update { it.copy(gitState = gitState, overlay = WorkspaceOverlay.None) }
+                    refreshTreeAndGit()
+                    showToast(if (hard) "Hard reset to $commitHash" else "Soft reset to $commitHash")
+                }
+                .onFailure { showToast(it.message ?: "Reset failed") }
+        }
+    }
+
+    fun gitStashSave(message: String = "") {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            gitEngine.stashSave(projectId, message)
+                .onSuccess { gitState ->
+                    reloadOpenTabsFromDisk()
+                    _uiState.update { it.copy(gitState = gitState) }
+                    refreshTreeAndGit()
+                    showToast("Stashed working changes")
+                }
+                .onFailure { showToast(it.message ?: "Stash failed") }
+        }
+    }
+
+    fun gitStashPop(stashId: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            gitEngine.stashPop(projectId, stashId)
+                .onSuccess { gitState ->
+                    reloadOpenTabsFromDisk()
+                    _uiState.update { it.copy(gitState = gitState) }
+                    refreshTreeAndGit()
+                    showToast("Applied & popped stash")
+                }
+                .onFailure { showToast(it.message ?: "Stash pop failed") }
+        }
+    }
+
+    fun gitStashDrop(stashId: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val gitState = gitEngine.stashDrop(projectId, stashId)
+            _uiState.update { it.copy(gitState = gitState) }
+            showToast("Dropped stash")
         }
     }
 
@@ -843,7 +991,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun gitMergeBranch(sourceBranch: String) {
         val projectId = _uiState.value.activeProject?.id ?: return
-        val author = _uiState.value.settings.gitAuthorName
+        val author = effectiveAuthorName()
         viewModelScope.launch {
             saveAllOpenTabs()
             gitEngine.mergeBranch(projectId, sourceBranch, author)
@@ -858,35 +1006,35 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun gitCloneRepository(repoUrl: String, branch: String, tokenOverride: String = "") {
-        val settings = _uiState.value.settings
-        val effectiveToken = tokenOverride.ifBlank { settings.gitToken }
+        val effectiveToken = effectiveGitHubToken(tokenOverride)
+        val author = effectiveAuthorName()
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true) }
-            gitEngine.cloneRemoteRepository(repoUrl, branch, effectiveToken, settings.gitAuthorName)
+            gitEngine.cloneRemoteRepository(repoUrl, branch, effectiveToken, author)
                 .onSuccess { projectId ->
                     val projects = fileRepository.listProjects()
                     val cloned = projects.firstOrNull { it.id == projectId }
                     if (cloned != null) openProjectInternal(cloned)
                     showToast("Cloned repository successfully")
                 }
-                .onFailure { err ->
-                    showToast(err.message ?: "Clone failed")
-                }
+                .onFailure { err -> showToast(err.message ?: "Clone failed") }
             _uiState.update { it.copy(isBusy = false) }
         }
     }
 
-    fun gitPullRemote() {
+    fun gitPullRemote(fastForwardOnly: Boolean = false) {
         val projectId = _uiState.value.activeProject?.id ?: return
-        val settings = _uiState.value.settings
+        val token = effectiveGitHubToken()
+        val author = effectiveAuthorName()
         viewModelScope.launch {
+            saveAllOpenTabs()
             _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = true)) }
-            gitEngine.pullFromRemote(projectId, settings.gitToken, settings.gitAuthorName)
+            gitEngine.pullFromRemote(projectId, token, author, fastForwardOnly)
                 .onSuccess { gitState ->
                     reloadOpenTabsFromDisk()
                     _uiState.update { it.copy(gitState = gitState.copy(isSyncing = false)) }
                     refreshTreeAndGit()
-                    showToast(gitState.lastSyncMessage ?: "Pulled latest changes")
+                    showToast(gitState.lastSyncMessage ?: if (fastForwardOnly) "Fast-forwarded" else "Pulled latest changes")
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = false)) }
@@ -895,21 +1043,563 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun gitPushRemote(commitMessage: String = "Push from Spck Studio") {
+    fun gitPushRemote(commitMessage: String = "Push from RonIDE", force: Boolean = false) {
         val projectId = _uiState.value.activeProject?.id ?: return
-        val token = _uiState.value.settings.gitToken
+        val token = effectiveGitHubToken()
         viewModelScope.launch {
             saveAllOpenTabs()
             _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = true)) }
-            gitEngine.pushToRemote(projectId, token, commitMessage)
+            gitEngine.pushToRemote(projectId, token, commitMessage, force)
                 .onSuccess { msg ->
-                    _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = false, lastSyncMessage = msg)) }
+                    val refreshed = gitEngine.loadRepoState(projectId)
+                    _uiState.update { it.copy(gitState = refreshed.copy(isSyncing = false, lastSyncMessage = msg)) }
                     showToast(msg)
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = false)) }
                     showToast(err.message ?: "Push failed")
                 }
+        }
+    }
+
+    // Multiple GitHub Accounts & GitHub Studio Hub
+    fun openGitHubHub() {
+        _uiState.update { it.copy(overlay = WorkspaceOverlay.GitHubHub) }
+        refreshGitHubHubAll()
+    }
+
+    fun addGitHubAccount(token: String, label: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true, errorMessage = null)) }
+            gitHubApi.verifyAccount(token, label)
+                .onSuccess { account ->
+                    val existing = _uiState.value.gitHubHub.accounts.filterNot {
+                        it.username.equals(account.username, ignoreCase = true)
+                    }
+                    val updated = listOf(account) + existing
+                    settingsRepository.saveGitHubAccounts(updated)
+                    settingsRepository.setActiveGitHubAccountId(account.id)
+                    settingsRepository.updateSettings {
+                        it.copy(gitAuthorName = account.displayName, gitAuthorEmail = account.email)
+                    }
+                    _uiState.update {
+                        it.copy(gitHubHub = it.gitHubHub.copy(accounts = updated, activeAccountId = account.id, isLoading = false))
+                    }
+                    showToast("Signed in as @${account.username}")
+                    refreshGitHubHubAll()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false, errorMessage = err.message)) }
+                    showToast(err.message ?: "Account verification failed")
+                }
+        }
+    }
+
+    fun selectGitHubAccount(accountId: String) {
+        viewModelScope.launch {
+            val acc = _uiState.value.gitHubHub.accounts.firstOrNull { it.id == accountId } ?: return@launch
+            settingsRepository.setActiveGitHubAccountId(accountId)
+            settingsRepository.updateSettings {
+                it.copy(gitAuthorName = acc.displayName, gitAuthorEmail = acc.email)
+            }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(activeAccountId = accountId)) }
+            showToast("Switched active GitHub account to @${acc.username}")
+            refreshGitHubHubAll()
+        }
+    }
+
+    fun removeGitHubAccount(accountId: String) {
+        viewModelScope.launch {
+            val remaining = _uiState.value.gitHubHub.accounts.filterNot { it.id == accountId }
+            settingsRepository.saveGitHubAccounts(remaining)
+            val nextActive = if (_uiState.value.gitHubHub.activeAccountId == accountId) remaining.firstOrNull()?.id else _uiState.value.gitHubHub.activeAccountId
+            settingsRepository.setActiveGitHubAccountId(nextActive)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(accounts = remaining, activeAccountId = nextActive)) }
+            showToast("Removed GitHub account")
+        }
+    }
+
+    fun refreshGitHubHubAll() {
+        val token = effectiveGitHubToken()
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl)
+        val branch = _uiState.value.gitHubHub.selectedCommitBranch.ifBlank { _uiState.value.gitState.currentBranch }
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true, errorMessage = null)) }
+            if (token.isNotBlank()) {
+                launch { loadMyGitHubReposInternal(token) }
+                launch { loadGistsInternal(token) }
+            }
+            if (parsed != null) {
+                val (owner, repo) = parsed
+                launch {
+                    gitHubApi.listRemoteBranches(owner, repo, token).onSuccess { branches ->
+                        _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(remoteBranches = branches)) }
+                    }
+                }
+                launch { loadRemoteCommitsInternal(owner, repo, branch, token) }
+                launch { loadPullRequestsInternal(owner, repo, _uiState.value.gitHubHub.prFilter, token) }
+                launch { loadWorkflowsAndRunsInternal(owner, repo, token) }
+                launch { loadIssuesInternal(owner, repo, _uiState.value.gitHubHub.issueFilter, token) }
+                launch { loadReleasesInternal(owner, repo, token) }
+            }
+            delay(350)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    private suspend fun loadMyGitHubReposInternal(token: String) {
+        gitHubApi.listMyRepos(token)
+            .onSuccess { repos -> _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(myRepos = repos)) } }
+            .onFailure { err -> _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(errorMessage = err.message)) } }
+    }
+
+    private suspend fun loadRemoteCommitsInternal(owner: String, repo: String, branch: String, token: String) {
+        gitHubApi.listRemoteCommits(owner, repo, branch, token)
+            .onSuccess { commits ->
+                _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(remoteCommits = commits, selectedCommitBranch = branch)) }
+            }
+    }
+
+    private suspend fun loadPullRequestsInternal(owner: String, repo: String, state: String, token: String) {
+        gitHubApi.listPullRequests(owner, repo, state, token)
+            .onSuccess { prs -> _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(pullRequests = prs, prFilter = state)) } }
+    }
+
+    private suspend fun loadWorkflowsAndRunsInternal(owner: String, repo: String, token: String) {
+        gitHubApi.listWorkflows(owner, repo, token).onSuccess { wfs ->
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(workflows = wfs)) }
+        }
+        gitHubApi.listWorkflowRuns(owner, repo, token).onSuccess { runs ->
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(workflowRuns = runs)) }
+        }
+    }
+
+    private suspend fun loadIssuesInternal(owner: String, repo: String, state: String, token: String) {
+        gitHubApi.listIssues(owner, repo, state, token).onSuccess { list ->
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(issues = list, issueFilter = state)) }
+        }
+    }
+
+    private suspend fun loadReleasesInternal(owner: String, repo: String, token: String) {
+        gitHubApi.listReleases(owner, repo, token).onSuccess { list ->
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(releases = list)) }
+        }
+    }
+
+    private suspend fun loadGistsInternal(token: String) {
+        gitHubApi.listGists(token).onSuccess { list ->
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(gists = list)) }
+        }
+    }
+
+    fun loadMyGitHubRepos() {
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            loadMyGitHubReposInternal(token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun createGitHubRepo(name: String, description: String, isPrivate: Boolean, linkAndPush: Boolean) {
+        val token = effectiveGitHubToken()
+        val projectId = _uiState.value.activeProject?.id
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.createRepository(token, name, description, isPrivate, autoInit = !linkAndPush)
+                .onSuccess { created ->
+                    showToast("Created GitHub repo ${created.fullName}")
+                    loadMyGitHubReposInternal(token)
+                    if (linkAndPush && projectId != null) {
+                        saveAllOpenTabs()
+                        val state = gitEngine.setRemoteUrl(projectId, created.htmlUrl, "")
+                        _uiState.update { it.copy(gitState = state) }
+                        gitEngine.pushToRemote(projectId, token, "Initial push from RonIDE", force = false)
+                            .onSuccess { msg -> showToast(msg) }
+                            .onFailure { err -> showToast(err.message ?: "Repo created, push failed") }
+                        refreshTreeAndGit()
+                    }
+                }
+                .onFailure { err -> showToast(err.message ?: "Create repository failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun forkCurrentRemoteRepo() {
+        val token = effectiveGitHubToken()
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl)
+        if (parsed == null) {
+            showToast("Link a GitHub remote repository first")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.forkRepository(token, parsed.first, parsed.second)
+                .onSuccess { forked ->
+                    showToast("Forked to ${forked.fullName}")
+                    loadMyGitHubReposInternal(token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Fork failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun loadPullRequests(state: String) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true, prFilter = state)) }
+            loadPullRequestsInternal(parsed.first, parsed.second, state, token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun createPullRequest(title: String, body: String, head: String, base: String, draft: Boolean) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl)
+        if (parsed == null) {
+            showToast("Link a GitHub remote repository first")
+            return
+        }
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.createPullRequest(parsed.first, parsed.second, title, body, head, base, draft, token)
+                .onSuccess { pr ->
+                    showToast("Created PR #${pr.number}: ${pr.title}")
+                    loadPullRequestsInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.prFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Failed to create PR") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun openPullRequestDiff(pr: GitHubPullRequest) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.getPullRequestFiles(parsed.first, parsed.second, pr.number, token)
+                .onSuccess { files ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(isLoading = false),
+                            overlay = WorkspaceOverlay.PatchDiff(
+                                title = "PR #${pr.number}: ${pr.title}",
+                                subtitle = "${pr.headBranch} -> ${pr.baseBranch} • ${files.size} file(s)",
+                                files = files
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+                    showToast(err.message ?: "Could not fetch PR diff")
+                }
+        }
+    }
+
+    fun mergePullRequest(pr: GitHubPullRequest, method: GitHubMergeMethod) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.mergePullRequest(parsed.first, parsed.second, pr.number, method, pr.title, token)
+                .onSuccess { msg ->
+                    showToast(msg)
+                    loadPullRequestsInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.prFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Merge failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun togglePullRequestState(pr: GitHubPullRequest) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        val nextState = if (pr.state == "open") "closed" else "open"
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.updatePullRequestState(parsed.first, parsed.second, pr.number, nextState, token)
+                .onSuccess {
+                    showToast("PR #${pr.number} marked $nextState")
+                    loadPullRequestsInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.prFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Failed to update PR") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun loadRemoteCommits(branch: String? = null) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        val targetBranch = branch ?: _uiState.value.gitHubHub.selectedCommitBranch.ifBlank { _uiState.value.gitState.currentBranch }
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            loadRemoteCommitsInternal(parsed.first, parsed.second, targetBranch, token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun openRemoteCommitDiff(commit: GitHubRemoteCommit) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.getRemoteCommitFiles(parsed.first, parsed.second, commit.sha, token)
+                .onSuccess { files ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(isLoading = false),
+                            overlay = WorkspaceOverlay.PatchDiff(
+                                title = "${commit.shortSha}: ${commit.message}",
+                                subtitle = "${commit.author} • ${commit.date} • ${files.size} file(s)",
+                                files = files
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+                    showToast(err.message ?: "Could not load commit diff")
+                }
+        }
+    }
+
+    fun loadWorkflowsAndRuns() {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            loadWorkflowsAndRunsInternal(parsed.first, parsed.second, token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun dispatchWorkflow(workflowId: Long) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        val ref = _uiState.value.gitState.currentBranch
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.dispatchWorkflow(parsed.first, parsed.second, workflowId, ref, token)
+                .onSuccess { msg ->
+                    showToast(msg)
+                    delay(900)
+                    loadWorkflowsAndRunsInternal(parsed.first, parsed.second, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Workflow dispatch failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun rerunWorkflow(runId: Long) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            gitHubApi.rerunWorkflowRun(parsed.first, parsed.second, runId, token)
+                .onSuccess { msg ->
+                    showToast(msg)
+                    loadWorkflowsAndRunsInternal(parsed.first, parsed.second, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Re-run failed") }
+        }
+    }
+
+    fun cancelWorkflow(runId: Long) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            gitHubApi.cancelWorkflowRun(parsed.first, parsed.second, runId, token)
+                .onSuccess { msg ->
+                    showToast(msg)
+                    loadWorkflowsAndRunsInternal(parsed.first, parsed.second, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Cancel failed") }
+        }
+    }
+
+    fun createWorkflowTemplateFile(template: WorkflowTemplateItem) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            fileRepository.writeFile(projectId, template.filePath, template.yamlContent)
+            val revs = localHistoryStore.recordSnapshot(projectId, template.filePath, template.yamlContent, "Workflow Created")
+            _uiState.update { it.copy(localRevisions = revs, expandedFolders = it.expandedFolders + ".github" + ".github/workflows") }
+            refreshTreeAndGit()
+            openFile(template.filePath)
+            showToast("Created ${template.filePath}")
+        }
+    }
+
+    fun loadIssues(state: String) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true, issueFilter = state)) }
+            loadIssuesInternal(parsed.first, parsed.second, state, token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun createIssue(title: String, body: String) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.createIssue(parsed.first, parsed.second, title, body, token)
+                .onSuccess { issue ->
+                    showToast("Created Issue #${issue.number}")
+                    loadIssuesInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.issueFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Failed to create issue") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun toggleIssueState(issue: GitHubIssue) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        val next = if (issue.state == "open") "closed" else "open"
+        viewModelScope.launch {
+            gitHubApi.updateIssueState(parsed.first, parsed.second, issue.number, next, token)
+                .onSuccess {
+                    showToast("Issue #${issue.number} marked $next")
+                    loadIssuesInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.issueFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Failed to update issue") }
+        }
+    }
+
+    fun commentOnIssue(issueNumber: Int, comment: String) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            gitHubApi.commentOnIssue(parsed.first, parsed.second, issueNumber, comment, token)
+                .onSuccess {
+                    showToast("Posted comment on #$issueNumber")
+                    loadIssuesInternal(parsed.first, parsed.second, _uiState.value.gitHubHub.issueFilter, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Comment failed") }
+        }
+    }
+
+    fun loadReleases() {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            loadReleasesInternal(parsed.first, parsed.second, token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun createRelease(tag: String, title: String, notes: String, prerelease: Boolean) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        val branch = _uiState.value.gitState.currentBranch
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.createRelease(parsed.first, parsed.second, tag, title, notes, prerelease, branch, token)
+                .onSuccess { rel ->
+                    showToast("Published release ${rel.tagName}")
+                    loadReleasesInternal(parsed.first, parsed.second, token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Release failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun loadGists() {
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            loadGistsInternal(token)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun publishActiveFileAsGist(description: String, isPublic: Boolean) {
+        val active = _uiState.value.activeTab
+        if (active == null) {
+            showToast("Open a file in the editor first to publish as Gist")
+            return
+        }
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
+            gitHubApi.createGist(token, description, active.name, active.content.text, isPublic)
+                .onSuccess { gist ->
+                    showToast("Published ${if (gist.isPublic) "Public" else "Secret"} Gist for ${active.name}")
+                    loadGistsInternal(token)
+                }
+                .onFailure { err -> showToast(err.message ?: "Gist creation failed") }
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    // Local File History System
+    fun openLocalHistory() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val revs = localHistoryStore.listRevisions(projectId)
+            _uiState.update { it.copy(localRevisions = revs, overlay = WorkspaceOverlay.LocalHistory) }
+        }
+    }
+
+    fun createManualSnapshot(label: String = "Manual Snapshot") {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val active = _uiState.value.activeTab
+        if (active == null) {
+            showToast("Open a file to save a snapshot")
+            return
+        }
+        viewModelScope.launch {
+            val revs = localHistoryStore.recordSnapshot(projectId, active.relativePath, active.content.text, label.ifBlank { "Manual Snapshot" })
+            _uiState.update { it.copy(localRevisions = revs) }
+            showToast("Saved local snapshot for ${active.name}")
+        }
+    }
+
+    fun inspectLocalRevisionDiff(revision: LocalFileRevision) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val currentTab = _uiState.value.openTabs.firstOrNull { it.relativePath == revision.relativePath }
+            val currentContent = currentTab?.content?.text ?: fileRepository.readFile(projectId, revision.relativePath)
+            _uiState.update { it.copy(overlay = WorkspaceOverlay.RevisionDiff(revision, currentContent)) }
+        }
+    }
+
+    fun restoreLocalRevision(revision: LocalFileRevision) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val currentContent = fileRepository.readFile(projectId, revision.relativePath)
+            if (currentContent.isNotEmpty() && currentContent != revision.content) {
+                localHistoryStore.recordSnapshot(projectId, revision.relativePath, currentContent, "Pre-Restore Backup")
+            }
+            fileRepository.writeFile(projectId, revision.relativePath, revision.content)
+            reloadOpenTabsFromDisk()
+            val revs = localHistoryStore.listRevisions(projectId)
+            _uiState.update { it.copy(localRevisions = revs, overlay = WorkspaceOverlay.None) }
+            openFile(revision.relativePath)
+            refreshTreeAndGit()
+            showToast("Restored ${revision.relativePath} from '${revision.label}'")
+        }
+    }
+
+    fun deleteLocalRevision(revisionId: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val revs = localHistoryStore.deleteRevision(projectId, revisionId)
+            _uiState.update { it.copy(localRevisions = revs) }
+            showToast("Deleted history snapshot")
+        }
+    }
+
+    fun clearLocalHistory() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            val revs = localHistoryStore.clearHistory(projectId)
+            _uiState.update { it.copy(localRevisions = revs) }
+            showToast("Cleared local file history")
         }
     }
 
@@ -965,6 +1655,66 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openJsLab() {
         _uiState.update { it.copy(overlay = WorkspaceOverlay.JsLab) }
+    }
+
+    fun smartRunActiveFile() {
+        val active = _uiState.value.activeTab
+        if (active != null && MultiLanguageRunner.isDirectCodeRunnable(active.language)) {
+            openTerminal(initialTab = 1, autoRunActiveFile = true)
+        } else {
+            launchPreview()
+        }
+    }
+
+    fun openTerminal(initialTab: Int = 0, autoRunActiveFile: Boolean = false) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            if (_uiState.value.settings.autoSaveOnPreview) saveAllOpenTabs()
+            terminalController.ensureDefaultSession(projectId)
+            _uiState.update { it.copy(overlay = WorkspaceOverlay.Terminal(initialTab, autoRunActiveFile)) }
+            if (autoRunActiveFile) {
+                runActiveCodeFile()
+            }
+        }
+    }
+
+    fun createTerminalSession() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.createSession(projectId)
+    }
+
+    fun selectTerminalSession(sessionId: String) = terminalController.selectSession(sessionId)
+
+    fun closeTerminalSession(sessionId: String) =
+        terminalController.closeSession(sessionId, _uiState.value.activeProject?.id)
+
+    fun executeTerminalCommand(command: String) = terminalController.executeCommand(command)
+    fun clearTerminalSession() = terminalController.clearActiveSession()
+    fun interruptTerminalSession() = terminalController.interruptActiveSession()
+    fun updateRunnerStdin(stdin: String) = terminalController.updateRunnerStdin(stdin)
+    fun updateCustomRunnerUrl(url: String) = terminalController.updateCustomRunnerUrl(url)
+
+    fun runActiveCodeFile(languageOverride: CodeLanguage? = null) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val active = _uiState.value.activeTab
+        if (active == null) {
+            showToast("Open a code file first, or pick a language starter")
+            return
+        }
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            terminalController.runCodeFile(
+                language = languageOverride ?: active.language,
+                fileName = active.name,
+                code = active.content.text,
+                projectId = projectId
+            )
+        }
+    }
+
+    fun createStarterCodeFile(spec: RunnerRuntimeSpec) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.createStarterScript(projectId, spec)
     }
 
     fun updateJsLabCode(code: String) {

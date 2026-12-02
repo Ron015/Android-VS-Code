@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -46,7 +48,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardTab
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -412,18 +416,32 @@ fun CodeEditorPane(
                         Text(
                             text = item.kind,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (item.kind == "EMMET") palette.runGreen else palette.accent,
+                            color = when (item.kind) {
+                                "EMMET" -> palette.runGreen
+                                "SYM" -> palette.type
+                                "SNIP" -> palette.keyword
+                                else -> palette.accent
+                            },
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = item.label,
-                            style = TextStyle(
-                                fontFamily = codeFontFamily,
-                                fontSize = 12.sp,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.Medium
+                        Column {
+                            Text(
+                                text = item.label,
+                                style = TextStyle(
+                                    fontFamily = codeFontFamily,
+                                    fontSize = 12.sp,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                maxLines = 1
                             )
-                        )
+                            Text(
+                                text = item.detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.gutterText,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -663,7 +681,8 @@ private fun EditorStatusFooter(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { showLangMenu = true }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 4.dp)
+                        .testTag("status_language_picker_btn"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -679,18 +698,115 @@ private fun EditorStatusFooter(
                         modifier = Modifier.size(14.dp)
                     )
                 }
-                DropdownMenu(
-                    expanded = showLangMenu,
-                    onDismissRequest = { showLangMenu = false }
+            }
+        }
+    }
+
+    if (showLangMenu) {
+        LanguagePickerDialog(
+            currentLanguage = language,
+            onSelect = { chosen ->
+                showLangMenu = false
+                onChangeLanguage(chosen)
+            },
+            onDismiss = { showLangMenu = false }
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    currentLanguage: CodeLanguage,
+    onSelect: (CodeLanguage) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalSyntaxPalette.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        if (query.isBlank()) CodeLanguage.entries
+        else CodeLanguage.entries.filter { lang ->
+            lang.displayName.contains(query, ignoreCase = true) ||
+                lang.shortBadge.contains(query, ignoreCase = true) ||
+                lang.extensions.any { it.contains(query.trimStart('.'), ignoreCase = true) }
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceChrome,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
+                .testTag("language_picker_dialog")
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = "Syntax Language (${CodeLanguage.entries.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CodeLanguage.entries.forEach { lang ->
-                        DropdownMenuItem(
-                            text = { Text(lang.displayName) },
-                            onClick = {
-                                showLangMenu = false
-                                onChangeLanguage(lang)
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    CompactIdeInput(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "Search language or extension (e.g. py, rs, sql)...",
+                        modifier = Modifier.weight(1f).testTag("language_search_input")
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = palette.borderSubtle)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                ) {
+                    items(filtered, key = { it.name }) { lang ->
+                        val selected = lang == currentLanguage
+                        val badgeColor = IdeThemes.languageBadgeColor(lang)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable { onSelect(lang) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = badgeColor.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = lang.shortBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
                             }
-                        )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lang.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = lang.extensions.take(4).joinToString("  ") { ".$it" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.gutterText
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = palette.accent, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -873,7 +989,7 @@ private fun EmptyWorkspaceHero(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_workspace_hero_1796222328192),
-                contentDescription = "Spck Studio workspace artwork",
+                contentDescription = "RonIDE workspace artwork",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -895,7 +1011,7 @@ private fun EmptyWorkspaceHero(
             ) {
                 Icon(Icons.Rounded.Code, contentDescription = null, tint = palette.accent)
                 Text(
-                    text = "Spck Studio IDE",
+                    text = "RonIDE",
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary
                 )

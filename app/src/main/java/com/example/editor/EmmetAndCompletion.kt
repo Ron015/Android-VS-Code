@@ -9,121 +9,50 @@ import org.json.JSONObject
 
 object EmmetAndCompletion {
 
-    val builtInSnippets: List<CodeSnippet> = listOf(
-        CodeSnippet(
-            id = "builtin_html5",
-            prefix = "!",
-            title = "HTML5 Document Boilerplate",
-            language = CodeLanguage.HTML,
-            body = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Document</title>
-</head>
-<body>
-  
-</body>
-</html>"""
-        ),
-        CodeSnippet(
-            id = "builtin_html_card",
-            prefix = "card",
-            title = "Responsive Card Component",
-            language = CodeLanguage.HTML,
-            body = """<article class="card">
-  <h2>Card Title</h2>
-  <p>Description text goes here.</p>
-  <button class="btn">Action</button>
-</article>"""
-        ),
-        CodeSnippet(
-            id = "builtin_css_flex",
-            prefix = "flexc",
-            title = "Flexbox Center Layout",
-            language = CodeLanguage.CSS,
-            body = """display: flex;
-align-items: center;
-justify-content: center;
-gap: 12px;"""
-        ),
-        CodeSnippet(
-            id = "builtin_css_grid",
-            prefix = "grid2",
-            title = "Responsive 2-Column Grid",
-            language = CodeLanguage.CSS,
-            body = """display: grid;
-grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-gap: 16px;"""
-        ),
-        CodeSnippet(
-            id = "builtin_js_fetch",
-            prefix = "fetchjson",
-            title = "Async Fetch JSON Request",
-            language = CodeLanguage.JAVASCRIPT,
-            body = """async function loadData(url) {
-  try {
-    const res = await fetch(url);
-    const data = await res.json();
-    console.log(data);
-    return data;
-  } catch (err) {
-    console.error('Fetch failed:', err);
-  }
-}"""
-        ),
-        CodeSnippet(
-            id = "builtin_js_listener",
-            prefix = "ael",
-            title = "DOM addEventListener",
-            language = CodeLanguage.JAVASCRIPT,
-            body = """document.querySelector('#btn').addEventListener('click', (event) => {
-  console.log('Clicked!', event);
-});"""
-        ),
-        CodeSnippet(
-            id = "builtin_react_comp",
-            prefix = "rfc",
-            title = "React Functional Component",
-            language = CodeLanguage.JSX,
-            body = """function Component() {
-  const [value, setValue] = React.useState(0);
-  return (
-    <div>
-      <h2>Count: {value}</h2>
-      <button onClick={() => setValue(v => v + 1)}>Increment</button>
-    </div>
-  );
-}"""
-        ),
-        CodeSnippet(
-            id = "builtin_ts_iface",
-            prefix = "iface",
-            title = "TypeScript Interface",
-            language = CodeLanguage.TYPESCRIPT,
-            body = """interface Item {
-  id: string;
-  title: string;
-  createdAt: number;
-}"""
-        )
+    val builtInSnippets: List<CodeSnippet>
+        get() = LanguageCatalog.builtInSnippets
+
+    private val VOID_HTML_TAGS = setOf(
+        "img", "input", "br", "hr", "meta", "link", "source", "area", "base", "col", "embed", "track", "wbr"
+    )
+    private val IDENTIFIER_REGEX = Regex("""\b[a-zA-Z_][a-zA-Z0-9_-]{2,40}\b""")
+
+    private val BRACE_LANGUAGES = setOf(
+        CodeLanguage.CSS,
+        CodeLanguage.SCSS,
+        CodeLanguage.JAVASCRIPT,
+        CodeLanguage.TYPESCRIPT,
+        CodeLanguage.JSX,
+        CodeLanguage.TSX,
+        CodeLanguage.JAVA,
+        CodeLanguage.KOTLIN,
+        CodeLanguage.C,
+        CodeLanguage.CPP,
+        CodeLanguage.CSHARP,
+        CodeLanguage.GO,
+        CodeLanguage.RUST,
+        CodeLanguage.SWIFT,
+        CodeLanguage.DART,
+        CodeLanguage.PHP,
+        CodeLanguage.SCALA,
+        CodeLanguage.GRAPHQL,
+        CodeLanguage.POWERSHELL,
+        CodeLanguage.R
     )
 
-    private val VOID_HTML_TAGS = setOf("img", "input", "br", "hr", "meta", "link", "source", "area", "base", "col", "embed", "track", "wbr")
+    private val MARKUP_LANGUAGES = setOf(
+        CodeLanguage.HTML,
+        CodeLanguage.XML,
+        CodeLanguage.SVG,
+        CodeLanguage.VUE,
+        CodeLanguage.SVELTE
+    )
 
-    /**
-     * Expands common Emmet abbreviations such as:
-     * - `!` / `html:5`
-     * - `div.card>h2.title+p`
-     * - `ul.list>li.item*3`
-     * - `a`, `img`, `link:css`, `script:src`, `input:text`, `btn`
-     */
     fun expandEmmet(abbreviation: String, language: CodeLanguage): String? {
         val abbr = abbreviation.trim()
         if (abbr.isEmpty()) return null
 
-        if (language == CodeLanguage.CSS) {
+        if (language == CodeLanguage.CSS || language == CodeLanguage.SCSS) {
             return when (abbr) {
                 "df", "flex" -> "display: flex;"
                 "dg", "grid" -> "display: grid;"
@@ -145,7 +74,7 @@ gap: 16px;"""
             }
         }
 
-        if (language !in setOf(CodeLanguage.HTML, CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.XML)) {
+        if (language !in setOf(CodeLanguage.HTML, CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.XML, CodeLanguage.VUE, CodeLanguage.SVELTE)) {
             return null
         }
 
@@ -161,7 +90,6 @@ gap: 16px;"""
             "input:btn" -> return """<input type="button" value="" />"""
         }
 
-        // Parse simple Emmet tree with >, +, and *N
         if (!abbr.matches(Regex("""^[a-zA-Z0-9.#>+*_-]+$"""))) return null
         if (abbr.length < 2 && abbr !in setOf("p", "a", "h1")) return null
 
@@ -170,7 +98,6 @@ gap: 16px;"""
 
     private fun expandEmmetExpression(expr: String, indentLevel: Int): String {
         val indent = "  ".repeat(indentLevel)
-        // Handle child combinator `>`
         val childIdx = expr.indexOf('>')
         if (childIdx > 0) {
             val parentSpec = expr.substring(0, childIdx)
@@ -182,7 +109,6 @@ gap: 16px;"""
             }
         }
 
-        // Handle sibling combinator `+`
         if ('+' in expr) {
             return expr.split('+').filter { it.isNotBlank() }
                 .joinToString("\n") { expandEmmetExpression(it, indentLevel) }
@@ -224,7 +150,9 @@ gap: 16px;"""
     ): List<CompletionItem> {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val beforeCursor = text.substring(0, safeCursor)
-        val token = beforeCursor.takeLastWhile { it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*') }
+        val token = beforeCursor.takeLastWhile {
+            it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*', '@', '$', '<', '?')
+        }
         if (token.isEmpty()) return emptyList()
 
         val results = mutableListOf<CompletionItem>()
@@ -242,9 +170,12 @@ gap: 16px;"""
             )
         }
 
-        // 2. Custom & built-in snippets
+        // 2. Custom & built-in snippets for this language
         (customSnippets + builtInSnippets)
-            .filter { (it.language == language || language == CodeLanguage.HTML) && it.prefix.startsWith(token, ignoreCase = true) }
+            .filter {
+                (it.language == language || (language == CodeLanguage.TSX && it.language == CodeLanguage.JSX)) &&
+                    it.prefix.startsWith(token, ignoreCase = true)
+            }
             .forEach { snippet ->
                 results.add(
                     CompletionItem(
@@ -256,29 +187,65 @@ gap: 16px;"""
                 )
             }
 
-        // 3. Language-specific context completions
-        val pool: List<CompletionItem> = when (language) {
-            CodeLanguage.HTML, CodeLanguage.JSX, CodeLanguage.TSX -> HTML_COMPLETIONS
-            CodeLanguage.CSS -> CSS_COMPLETIONS
-            CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT -> JS_COMPLETIONS
-            CodeLanguage.JSON -> JSON_COMPLETIONS
-            else -> emptyList()
-        }
-
+        // 3. Curated language APIs & idioms
+        val pool = LanguageCatalog.completionsFor(language)
         pool.filter { it.label.startsWith(token, ignoreCase = true) }
-            .take(8)
+            .take(10)
             .forEach { results.add(it) }
 
-        return results.distinctBy { it.label }.take(10)
+        // 4. Language keywords & built-in types from LanguageCatalog spec
+        val spec = LanguageCatalog.specFor(language)
+        spec.keywords
+            .filter { it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true) }
+            .sorted()
+            .take(6)
+            .forEach { kw ->
+                results.add(CompletionItem(label = kw, insertText = kw, detail = "${language.shortBadge} keyword", kind = "KW"))
+            }
+        spec.builtInTypes
+            .filter { it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true) }
+            .sorted()
+            .take(6)
+            .forEach { tp ->
+                results.add(CompletionItem(label = tp, insertText = tp, detail = "${language.shortBadge} built-in", kind = "TYPE"))
+            }
+
+        // 5. Live document symbol harvesting (variables, functions, classes already in current file)
+        if (token.length >= 2 && text.length <= 40_000) {
+            val docSymbols = harvestDocumentIdentifiers(text, token)
+            docSymbols.take(6).forEach { sym ->
+                results.add(
+                    CompletionItem(
+                        label = sym,
+                        insertText = sym,
+                        detail = "In-file symbol",
+                        kind = "SYM"
+                    )
+                )
+            }
+        }
+
+        return results.distinctBy { it.label }.take(14)
+    }
+
+    private fun harvestDocumentIdentifiers(text: String, prefix: String): List<String> {
+        val seen = LinkedHashSet<String>()
+        IDENTIFIER_REGEX.findAll(text).forEach { match ->
+            val word = match.value
+            if (word.length > prefix.length && word.startsWith(prefix, ignoreCase = true)) {
+                seen.add(word)
+                if (seen.size >= 12) return seen.toList()
+            }
+        }
+        return seen.toList()
     }
 
     fun formatCode(code: String, language: CodeLanguage, tabSize: Int): String {
         val indentUnit = " ".repeat(tabSize.coerceIn(2, 4))
-        return when (language) {
-            CodeLanguage.JSON -> formatJson(code, tabSize)
-            CodeLanguage.HTML, CodeLanguage.XML, CodeLanguage.SVG -> formatHtmlLike(code, indentUnit)
-            CodeLanguage.CSS, CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT, CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.KOTLIN ->
-                formatBraceLanguage(code, indentUnit)
+        return when {
+            language == CodeLanguage.JSON -> formatJson(code, tabSize)
+            language in MARKUP_LANGUAGES -> formatHtmlLike(code, indentUnit)
+            language in BRACE_LANGUAGES -> formatBraceLanguage(code, indentUnit)
             else -> code.lines().joinToString("\n") { it.trimEnd() }
         }
     }
@@ -363,15 +330,7 @@ gap: 16px;"""
             return issues
         }
 
-        if (language in setOf(
-                CodeLanguage.JAVASCRIPT,
-                CodeLanguage.TYPESCRIPT,
-                CodeLanguage.JSX,
-                CodeLanguage.TSX,
-                CodeLanguage.CSS,
-                CodeLanguage.KOTLIN
-            )
-        ) {
+        if (language in BRACE_LANGUAGES || language in setOf(CodeLanguage.PYTHON, CodeLanguage.RUBY, CodeLanguage.LUA, CodeLanguage.ELIXIR)) {
             val stack = ArrayDeque<Pair<Char, Int>>()
             var inSingle = false
             var inDouble = false
@@ -411,70 +370,4 @@ gap: 16px;"""
         }
         return issues
     }
-
-    private val HTML_COMPLETIONS = listOf(
-        CompletionItem("div", "<div></div>", "HTML container", "TAG", 6),
-        CompletionItem("section", "<section></section>", "Semantic section", "TAG", 10),
-        CompletionItem("header", "<header></header>", "Page header", "TAG", 9),
-        CompletionItem("main", "<main></main>", "Main landmark", "TAG", 7),
-        CompletionItem("footer", "<footer></footer>", "Footer landmark", "TAG", 9),
-        CompletionItem("button", "<button></button>", "Interactive button", "TAG", 9),
-        CompletionItem("input", "<input type=\"text\" />", "Form input", "TAG", 3),
-        CompletionItem("span", "<span></span>", "Inline span", "TAG", 7),
-        CompletionItem("h1", "<h1></h1>", "Heading 1", "TAG", 5),
-        CompletionItem("h2", "<h2></h2>", "Heading 2", "TAG", 5),
-        CompletionItem("p", "<p></p>", "Paragraph", "TAG", 4),
-        CompletionItem("ul", "<ul>\n  <li></li>\n</ul>", "Unordered list", "TAG", 11),
-        CompletionItem("a", "<a href=\"\"></a>", "Anchor link", "TAG", 6),
-        CompletionItem("img", "<img src=\"\" alt=\"\" />", "Image element", "TAG", 11),
-        CompletionItem("script", "<script src=\"\"></script>", "Script include", "TAG", 11),
-        CompletionItem("link", "<link rel=\"stylesheet\" href=\"\" />", "Stylesheet link", "TAG", 4),
-        CompletionItem("canvas", "<canvas id=\"stage\"></canvas>", "2D/WebGL Canvas", "TAG", 9),
-        CompletionItem("class", "class=\"\"", "CSS class attribute", "ATTR", 1),
-        CompletionItem("style", "style=\"\"", "Inline CSS attribute", "ATTR", 1)
-    )
-
-    private val CSS_COMPLETIONS = listOf(
-        CompletionItem("display", "display: flex;", "Layout display mode", "PROP"),
-        CompletionItem("background", "background: #141824;", "Background fill", "PROP"),
-        CompletionItem("color", "color: #ffffff;", "Foreground text color", "PROP"),
-        CompletionItem("padding", "padding: 16px;", "Inner spacing", "PROP"),
-        CompletionItem("margin", "margin: 0 auto;", "Outer spacing", "PROP"),
-        CompletionItem("border-radius", "border-radius: 12px;", "Corner rounding", "PROP"),
-        CompletionItem("border", "border: 1px solid #334155;", "Element border", "PROP"),
-        CompletionItem("justify-content", "justify-content: space-between;", "Flex main axis", "PROP"),
-        CompletionItem("align-items", "align-items: center;", "Flex cross axis", "PROP"),
-        CompletionItem("flex-direction", "flex-direction: column;", "Flex orientation", "PROP"),
-        CompletionItem("grid-template-columns", "grid-template-columns: repeat(2, 1fr);", "Grid columns", "PROP"),
-        CompletionItem("font-size", "font-size: 16px;", "Typography size", "PROP"),
-        CompletionItem("font-weight", "font-weight: 600;", "Typography weight", "PROP"),
-        CompletionItem("transition", "transition: all 0.2s ease;", "CSS transition", "PROP"),
-        CompletionItem("box-shadow", "box-shadow: 0 8px 24px rgba(0,0,0,0.25);", "Drop shadow", "PROP"),
-        CompletionItem("position", "position: relative;", "Positioning scheme", "PROP")
-    )
-
-    private val JS_COMPLETIONS = listOf(
-        CompletionItem("console.log", "console.log()", "Log to JS console", "FN", 1),
-        CompletionItem("console.error", "console.error()", "Log error", "FN", 1),
-        CompletionItem("document.getElementById", "document.getElementById('')", "Select by ID", "DOM", 2),
-        CompletionItem("document.querySelector", "document.querySelector('')", "Select by CSS", "DOM", 2),
-        CompletionItem("addEventListener", "addEventListener('click', () => {\n  \n})", "Event handler", "DOM", 2),
-        CompletionItem("function", "function name() {\n  \n}", "Function declaration", "KW", 2),
-        CompletionItem("const", "const value = ", "Constant binding", "KW"),
-        CompletionItem("async", "async function run() {\n  \n}", "Async function", "KW", 2),
-        CompletionItem("fetch", "fetch('').then(r => r.json())", "HTTP Fetch API", "API", 22),
-        CompletionItem("setTimeout", "setTimeout(() => {\n  \n}, 1000)", "Delayed timer", "API", 8),
-        CompletionItem("setInterval", "setInterval(() => {\n  \n}, 1000)", "Repeating timer", "API", 8),
-        CompletionItem("requestAnimationFrame", "requestAnimationFrame()", "60fps render loop", "API", 1),
-        CompletionItem("useState", "const [state, setState] = useState()", "React state hook", "HOOK", 1),
-        CompletionItem("useEffect", "useEffect(() => {\n  \n}, [])", "React effect hook", "HOOK", 6),
-        CompletionItem("JSON.stringify", "JSON.stringify(, null, 2)", "Serialize JSON", "API", 10),
-        CompletionItem("return", "return ", "Return statement", "KW")
-    )
-
-    private val JSON_COMPLETIONS = listOf(
-        CompletionItem("name", "\"name\": \"\"", "Package/project name", "KEY", 1),
-        CompletionItem("version", "\"version\": \"1.0.0\"", "Semver version", "KEY"),
-        CompletionItem("scripts", "\"scripts\": {\n  \"start\": \"\"\n}", "NPM scripts", "KEY")
-    )
 }

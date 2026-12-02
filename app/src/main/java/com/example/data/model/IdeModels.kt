@@ -5,28 +5,66 @@ import androidx.compose.ui.text.input.TextFieldValue
 enum class CodeLanguage(
     val displayName: String,
     val shortBadge: String,
-    val extensions: List<String>
+    val extensions: List<String>,
+    val lineComment: String = "//",
+    val commentSuffix: String = ""
 ) {
-    HTML("HTML", "HTML", listOf("html", "htm")),
-    CSS("CSS", "CSS", listOf("css", "scss", "less")),
-    JAVASCRIPT("JavaScript", "JS", listOf("js", "mjs", "cjs")),
-    TYPESCRIPT("TypeScript", "TS", listOf("ts")),
-    JSX("JSX / React", "JSX", listOf("jsx")),
-    TSX("TSX / React", "TSX", listOf("tsx")),
-    JSON("JSON", "JSON", listOf("json")),
-    MARKDOWN("Markdown", "MD", listOf("md", "markdown")),
-    SVG("SVG", "SVG", listOf("svg")),
-    XML("XML", "XML", listOf("xml")),
-    PYTHON("Python", "PY", listOf("py")),
-    KOTLIN("Kotlin", "KT", listOf("kt", "kts")),
-    SHELL("Shell", "SH", listOf("sh", "bash")),
-    PLAIN_TEXT("Plain Text", "TXT", listOf("txt", "gitignore", "env", "log"));
+    HTML("HTML", "HTML", listOf("html", "htm", "xhtml"), "<!--", "-->"),
+    CSS("CSS", "CSS", listOf("css"), "/*", "*/"),
+    SCSS("SCSS / Sass", "SCSS", listOf("scss", "sass", "less"), "//"),
+    JAVASCRIPT("JavaScript", "JS", listOf("js", "mjs", "cjs"), "//"),
+    TYPESCRIPT("TypeScript", "TS", listOf("ts", "mts", "cts"), "//"),
+    JSX("React JSX", "JSX", listOf("jsx"), "//"),
+    TSX("React TSX", "TSX", listOf("tsx"), "//"),
+    VUE("Vue SFC", "VUE", listOf("vue"), "<!--", "-->"),
+    SVELTE("Svelte", "SVLT", listOf("svelte"), "<!--", "-->"),
+    JSON("JSON", "JSON", listOf("json", "jsonc", "geojson"), "//"),
+    XML("XML", "XML", listOf("xml", "plist", "xaml", "csproj", "gradle"), "<!--", "-->"),
+    SVG("SVG", "SVG", listOf("svg"), "<!--", "-->"),
+    MARKDOWN("Markdown", "MD", listOf("md", "markdown", "mdx"), "<!--", "-->"),
+    YAML("YAML", "YAML", listOf("yml", "yaml"), "#"),
+    TOML("TOML", "TOML", listOf("toml"), "#"),
+    INI("INI / Config", "INI", listOf("ini", "cfg", "conf", "properties", "env"), "#"),
+    PYTHON("Python", "PY", listOf("py", "pyw", "pyi"), "#"),
+    JAVA("Java", "JAVA", listOf("java"), "//"),
+    KOTLIN("Kotlin", "KT", listOf("kt", "kts"), "//"),
+    C("C", "C", listOf("c", "h"), "//"),
+    CPP("C++", "C++", listOf("cpp", "cc", "cxx", "hpp", "hh", "hxx"), "//"),
+    CSHARP("C#", "C#", listOf("cs"), "//"),
+    GO("Go", "GO", listOf("go"), "//"),
+    RUST("Rust", "RS", listOf("rs"), "//"),
+    SWIFT("Swift", "SWFT", listOf("swift"), "//"),
+    DART("Dart", "DART", listOf("dart"), "//"),
+    PHP("PHP", "PHP", listOf("php", "phtml"), "//"),
+    RUBY("Ruby", "RB", listOf("rb", "rake", "gemspec"), "#"),
+    SQL("SQL", "SQL", listOf("sql", "psql", "sqlite"), "--"),
+    GRAPHQL("GraphQL", "GQL", listOf("graphql", "gql"), "#"),
+    SHELL("Shell / Bash", "SH", listOf("sh", "bash", "zsh", "fish"), "#"),
+    POWERSHELL("PowerShell", "PS1", listOf("ps1", "psm1"), "#"),
+    LUA("Lua", "LUA", listOf("lua"), "--"),
+    R("R", "R", listOf("r", "rmd"), "#"),
+    SCALA("Scala", "SCAL", listOf("scala", "sc"), "//"),
+    ELIXIR("Elixir", "EX", listOf("ex", "exs"), "#"),
+    DOCKERFILE("Dockerfile", "DOCK", listOf("dockerfile"), "#"),
+    MAKEFILE("Makefile", "MAKE", listOf("mk", "makefile"), "#"),
+    DIFF("Diff / Patch", "DIFF", listOf("diff", "patch"), "#"),
+    PLAIN_TEXT("Plain Text", "TXT", listOf("txt", "log", "gitignore", "dockerignore"), "#");
 
     companion object {
         fun fromFileName(name: String): CodeLanguage {
             val lower = name.lowercase()
-            if (lower == ".gitignore" || lower == ".env") return PLAIN_TEXT
+            when {
+                lower == "dockerfile" || lower.startsWith("dockerfile.") -> return DOCKERFILE
+                lower == "makefile" || lower == "gnumakefile" -> return MAKEFILE
+                lower == ".gitignore" || lower == ".dockerignore" -> return PLAIN_TEXT
+                lower == ".env" || lower.startsWith(".env.") -> return INI
+                lower == ".bashrc" || lower == ".zshrc" || lower == ".profile" -> return SHELL
+                lower == "gemfile" || lower == "rakefile" -> return RUBY
+                lower == "cargo.toml" || lower == "pyproject.toml" -> return TOML
+                lower == "package.json" || lower == "tsconfig.json" -> return JSON
+            }
             val ext = lower.substringAfterLast('.', "")
+            if (ext.isEmpty() || ext == lower) return PLAIN_TEXT
             return entries.firstOrNull { ext in it.extensions } ?: PLAIN_TEXT
         }
     }
@@ -193,7 +231,149 @@ data class GitCommit(
     val author: String,
     val timestamp: Long,
     val branch: String,
-    val changedFilesCount: Int
+    val changedFilesCount: Int,
+    val parentHash: String = ""
+)
+
+data class GitStashEntry(
+    val id: String,
+    val message: String,
+    val branch: String,
+    val timestamp: Long,
+    val fileCount: Int
+)
+
+data class LocalCommitFileDiff(
+    val relativePath: String,
+    val status: GitFileStatus,
+    val oldContent: String,
+    val newContent: String
+)
+
+data class LocalFileRevision(
+    val id: String,
+    val relativePath: String,
+    val label: String,
+    val timestamp: Long,
+    val sizeBytes: Int,
+    val content: String
+)
+
+data class GitHubAccount(
+    val id: String,
+    val label: String,
+    val username: String,
+    val displayName: String,
+    val email: String,
+    val avatarUrl: String,
+    val token: String,
+    val addedAt: Long
+)
+
+data class GitHubRepoItem(
+    val id: Long,
+    val name: String,
+    val fullName: String,
+    val owner: String,
+    val description: String,
+    val htmlUrl: String,
+    val defaultBranch: String,
+    val isPrivate: Boolean,
+    val isFork: Boolean,
+    val stars: Int,
+    val language: String,
+    val updatedAt: String
+)
+
+enum class GitHubMergeMethod(val apiValue: String, val label: String) {
+    MERGE("merge", "Merge Commit"),
+    SQUASH("squash", "Squash & Merge"),
+    REBASE("rebase", "Rebase & Merge")
+}
+
+data class GitHubPullRequest(
+    val number: Int,
+    val title: String,
+    val body: String,
+    val state: String,
+    val isDraft: Boolean,
+    val isMerged: Boolean,
+    val author: String,
+    val headBranch: String,
+    val baseBranch: String,
+    val htmlUrl: String,
+    val updatedAt: String
+)
+
+data class GitHubRemoteCommit(
+    val sha: String,
+    val shortSha: String,
+    val message: String,
+    val author: String,
+    val date: String,
+    val htmlUrl: String
+)
+
+data class GitHubPatchFile(
+    val filename: String,
+    val status: String,
+    val additions: Int,
+    val deletions: Int,
+    val patch: String
+)
+
+data class GitHubWorkflow(
+    val id: Long,
+    val name: String,
+    val path: String,
+    val state: String,
+    val htmlUrl: String
+)
+
+data class GitHubWorkflowRun(
+    val id: Long,
+    val name: String,
+    val workflowId: Long,
+    val branch: String,
+    val event: String,
+    val status: String,
+    val conclusion: String,
+    val runNumber: Int,
+    val createdAt: String,
+    val htmlUrl: String
+)
+
+data class GitHubIssue(
+    val number: Int,
+    val title: String,
+    val body: String,
+    val state: String,
+    val author: String,
+    val labels: List<String>,
+    val commentsCount: Int,
+    val updatedAt: String,
+    val htmlUrl: String
+)
+
+data class GitHubRelease(
+    val id: Long,
+    val tagName: String,
+    val name: String,
+    val body: String,
+    val isPrerelease: Boolean,
+    val isDraft: Boolean,
+    val author: String,
+    val publishedAt: String,
+    val htmlUrl: String
+)
+
+data class GitHubGist(
+    val id: String,
+    val description: String,
+    val isPublic: Boolean,
+    val files: List<String>,
+    val updatedAt: String,
+    val htmlUrl: String
 )
 
 data class DiffLine(
@@ -208,8 +388,10 @@ data class GitRepoState(
     val currentBranch: String = "main",
     val branches: List<String> = listOf("main"),
     val remoteUrl: String = "",
+    val lastSyncedRemoteSha: String = "",
     val changes: List<GitFileChange> = emptyList(),
     val commits: List<GitCommit> = emptyList(),
+    val stashes: List<GitStashEntry> = emptyList(),
     val isSyncing: Boolean = false,
     val lastSyncMessage: String? = null
 )
@@ -233,10 +415,50 @@ data class EditorSettings(
     val gitToken: String = ""
 )
 
+enum class TerminalLineType {
+    PROMPT,
+    STDOUT,
+    STDERR,
+    SYSTEM,
+    SUCCESS
+}
+
+data class TerminalLine(
+    val id: Long,
+    val text: String,
+    val type: TerminalLineType = TerminalLineType.STDOUT
+)
+
+data class TerminalSession(
+    val id: String,
+    val title: String,
+    val workingDirPath: String,
+    val lines: List<TerminalLine> = emptyList(),
+    val commandHistory: List<String> = emptyList(),
+    val envVars: Map<String, String> = emptyMap(),
+    val isRunning: Boolean = false
+)
+
+data class CodeRunResult(
+    val languageName: String,
+    val runtimeLabel: String,
+    val stdout: String,
+    val stderr: String,
+    val exitCode: Int,
+    val durationMs: Long,
+    val executedLocally: Boolean
+)
+
 sealed interface WorkspaceOverlay {
     data object None : WorkspaceOverlay
     data class Preview(val entryRelativePath: String) : WorkspaceOverlay
     data object JsLab : WorkspaceOverlay
+    data class Terminal(val initialTab: Int = 0, val autoRunActiveFile: Boolean = false) : WorkspaceOverlay
     data class DiffViewer(val change: GitFileChange) : WorkspaceOverlay
+    data class CommitDiff(val commit: GitCommit, val diffs: List<LocalCommitFileDiff>) : WorkspaceOverlay
+    data class PatchDiff(val title: String, val subtitle: String, val files: List<GitHubPatchFile>) : WorkspaceOverlay
+    data class RevisionDiff(val revision: LocalFileRevision, val currentContent: String) : WorkspaceOverlay
+    data object LocalHistory : WorkspaceOverlay
+    data object GitHubHub : WorkspaceOverlay
     data object Settings : WorkspaceOverlay
 }

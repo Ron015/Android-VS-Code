@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,6 +58,9 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: EditorSettings,
+    gitHubAccountCount: Int,
+    activeGitHubUsername: String?,
+    onOpenGitHubHub: () -> Unit,
     onUpdateSettings: ((EditorSettings) -> EditorSettings) -> Unit,
     onBack: () -> Unit
 ) {
@@ -240,8 +246,21 @@ fun SettingsScreen(
             item {
                 HorizontalDivider(color = palette.borderSubtle)
                 Spacer(Modifier.height(12.dp))
-                SectionHeader("Git Identity & Remote Access")
+                SectionHeader("Git Identity & Multiple GitHub Accounts")
                 Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onOpenGitHubHub,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = androidx.compose.ui.graphics.Color(0xFF062033)),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_manage_github_accounts_btn")
+                ) {
+                    Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (activeGitHubUsername != null) "Manage GitHub Accounts (@$activeGitHubUsername • $gitHubAccountCount saved)"
+                        else "Add / Switch GitHub Accounts ($gitHubAccountCount saved)"
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = settings.gitAuthorName,
                     onValueChange = { v -> onUpdateSettings { it.copy(gitAuthorName = v) } },

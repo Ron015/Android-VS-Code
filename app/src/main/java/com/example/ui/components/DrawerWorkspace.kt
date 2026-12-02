@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Search
@@ -75,6 +78,7 @@ import com.example.data.model.CodeLanguage
 import com.example.data.model.CodeSnippet
 import com.example.data.model.DrawerTab
 import com.example.data.model.FileNode
+import com.example.data.model.GitCommit
 import com.example.data.model.GitFileChange
 import com.example.data.model.GitFileStatus
 import com.example.data.model.ProjectInfo
@@ -110,16 +114,22 @@ fun DrawerWorkspace(
     onGitStageAll: (Boolean) -> Unit,
     onGitCommit: (String) -> Unit,
     onGitOpenDiff: (GitFileChange) -> Unit,
+    onGitOpenCommitDiff: (GitCommit) -> Unit,
     onGitDiscardChange: (GitFileChange) -> Unit,
     onGitCreateBranch: (String) -> Unit,
     onGitCheckoutBranch: (String) -> Unit,
     onGitMergeBranch: (String) -> Unit,
     onGitSetRemote: (String) -> Unit,
-    onGitPull: () -> Unit,
-    onGitPush: (String) -> Unit,
+    onGitPull: (Boolean) -> Unit,
+    onGitPush: (String, Boolean) -> Unit,
+    onGitStashSave: (String) -> Unit,
+    onGitStashPop: (String) -> Unit,
+    onGitStashDrop: (String) -> Unit,
     onInsertSnippet: (CodeSnippet) -> Unit,
     onAddSnippet: (String, String, CodeLanguage, String) -> Unit,
     onDeleteSnippet: (String) -> Unit,
+    onOpenGitHubHub: () -> Unit,
+    onOpenLocalHistory: () -> Unit,
     onOpenJsLab: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -195,6 +205,20 @@ fun DrawerWorkspace(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 RailButton(
+                    icon = Icons.Rounded.Hub,
+                    label = "GitHub Studio",
+                    selected = false,
+                    tag = "rail_github_hub",
+                    onClick = onOpenGitHubHub
+                )
+                RailButton(
+                    icon = Icons.Rounded.History,
+                    label = "Local History",
+                    selected = false,
+                    tag = "rail_local_history",
+                    onClick = onOpenLocalHistory
+                )
+                RailButton(
                     icon = Icons.Rounded.Terminal,
                     label = "JS Lab",
                     selected = false,
@@ -253,12 +277,15 @@ fun DrawerWorkspace(
 
                 DrawerTab.GIT -> GitPanelContent(
                     gitState = state.gitState,
+                    activeAccount = state.gitHubHub.activeAccount,
+                    localHistoryCount = state.localRevisions.size,
                     onInitRepo = onGitInit,
                     onRefresh = onGitRefresh,
                     onToggleStage = onGitToggleStage,
                     onStageAll = onGitStageAll,
                     onCommit = onGitCommit,
                     onOpenDiff = onGitOpenDiff,
+                    onOpenCommitDiff = onGitOpenCommitDiff,
                     onDiscardChange = onGitDiscardChange,
                     onCreateBranch = onGitCreateBranch,
                     onCheckoutBranch = onGitCheckoutBranch,
@@ -266,7 +293,12 @@ fun DrawerWorkspace(
                     onSetRemote = onGitSetRemote,
                     onPullRemote = onGitPull,
                     onPushRemote = onGitPush,
-                    onOpenCloneDialog = { showCloneDialog = true }
+                    onStashSave = onGitStashSave,
+                    onStashPop = onGitStashPop,
+                    onStashDrop = onGitStashDrop,
+                    onOpenCloneDialog = { showCloneDialog = true },
+                    onOpenGitHubHub = onOpenGitHubHub,
+                    onOpenLocalHistory = onOpenLocalHistory
                 )
 
                 DrawerTab.SNIPPETS -> SnippetsPanel(
@@ -1053,8 +1085,8 @@ private fun CreateSnippetDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(CodeLanguage.HTML, CodeLanguage.CSS, CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT).forEach { lang ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(CodeLanguage.entries, key = { it.name }) { lang ->
                         ToggleChipSmall(lang.shortBadge, language == lang) { language = lang }
                     }
                 }

@@ -14,10 +14,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -68,6 +72,11 @@ fun CommandPaletteDialog(
     onToggleWordWrap: () -> Unit,
     onExpandEmmet: () -> Unit,
     onOpenJsLab: () -> Unit,
+    onOpenGitHubHub: () -> Unit,
+    onOpenLocalHistory: () -> Unit,
+    onSaveSnapshot: () -> Unit,
+    onGitFastForwardPull: () -> Unit,
+    onGitStashChanges: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelectTheme: (EditorThemeId) -> Unit,
     onNewFile: () -> Unit
@@ -94,6 +103,11 @@ fun CommandPaletteDialog(
             add(PaletteCommand("find", "Find & Replace in File", "Search current editor tab", Icons.Rounded.FindReplace, onToggleFind))
             add(PaletteCommand("save", "Save Active File", "Write changes to disk", Icons.Rounded.Save, onSaveFile))
             add(PaletteCommand("jslab", "Open JavaScript Lab", "Instant JS sandbox + console", Icons.Rounded.Terminal, onOpenJsLab))
+            add(PaletteCommand("ghhub", "Open GitHub Studio Hub", "Multi-accounts, Repos, PRs, Workflows, Issues", Icons.Rounded.Hub, onOpenGitHubHub))
+            add(PaletteCommand("localhist", "Open Local File History", "Browse, diff & restore file snapshots", Icons.Rounded.History, onOpenLocalHistory))
+            add(PaletteCommand("snapshot", "Save Manual Snapshot", "Capture active file in local history", Icons.Rounded.Save, onSaveSnapshot))
+            add(PaletteCommand("gitff", "Git Fast-Forward Pull", "Fast-forward current branch from GitHub", Icons.Rounded.FastForward, onGitFastForwardPull))
+            add(PaletteCommand("gitstash", "Git Stash Changes", "Save working tree changes to local stash", Icons.Rounded.Archive, onGitStashChanges))
             add(PaletteCommand("wrap", "Toggle Word Wrap", "Switch horizontal scroll / wrap", Icons.Rounded.WrapText, onToggleWordWrap))
             add(PaletteCommand("newfile", "Create New File", "Add file to active project", Icons.Rounded.NoteAdd, onNewFile))
             add(PaletteCommand("settings", "Open Editor Settings", "Themes, fonts, Git credentials", Icons.Rounded.Settings, onOpenSettings))
