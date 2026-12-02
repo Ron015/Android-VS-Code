@@ -36,6 +36,8 @@ import com.example.data.repository.SettingsRepository
 import com.example.data.templates.WorkflowTemplateItem
 import com.example.data.terminal.MultiLanguageRunner
 import com.example.data.terminal.RunnerRuntimeSpec
+import com.example.data.terminal.TermuxExtensionPkg
+import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.editor.EmmetAndCompletion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -105,6 +107,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<IdeUiState> = _uiState.asStateFlow()
 
     private val terminalController = TerminalController(
+        appContext = application,
         fileRepo = fileRepository,
         uiState = _uiState,
         scope = viewModelScope,
@@ -115,6 +118,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         onOpenFile = { path -> openFile(path) },
         onToast = { msg -> showToast(msg) }
     )
+
+    val termuxSessionManager get() = terminalController.sessionManager
 
     private var diagnosticsJob: Job? = null
     private var consoleIdSeq = 1L
@@ -167,6 +172,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun selectDrawerTab(tab: DrawerTab) {
         _uiState.update { it.copy(drawerTab = tab) }
         if (tab == DrawerTab.GIT) refreshGit()
+        if (tab == DrawerTab.EXTENSIONS) terminalController.refreshInstalledRuntimes()
     }
 
     fun toggleFolderExpanded(relativePath: String) {
@@ -1659,23 +1665,49 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun smartRunActiveFile() {
         val active = _uiState.value.activeTab
-        if (active != null && MultiLanguageRunner.isDirectCodeRunnable(active.language)) {
-            openTerminal(initialTab = 1, autoRunActiveFile = true)
+        if (active != null && TermuxRuntimeRegistry.isDirectlyRunnableInTermux(active.language)) {
+            runActiveCodeFile()
         } else {
             launchPreview()
         }
     }
+
+    fun toggleBottomTerminal(forceOpen: Boolean? = null, paneTab: Int? = null) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.toggleBottomPanel(projectId, forceOpen, paneTab)
+    }
+
+    fun resizeBottomTerminalBy(deltaDp: Float) {
+        val next = _uiState.value.terminal.bottomPanelHeightDp + deltaDp
+        terminalController.setBottomPanelHeight(next)
+    }
+
+    fun setTerminalPaneTab(tab: Int) = terminalController.setActivePaneTab(tab)
 
     fun openTerminal(initialTab: Int = 0, autoRunActiveFile: Boolean = false) {
         val projectId = _uiState.value.activeProject?.id ?: return
         viewModelScope.launch {
             if (_uiState.value.settings.autoSaveOnPreview) saveAllOpenTabs()
             terminalController.ensureDefaultSession(projectId)
-            _uiState.update { it.copy(overlay = WorkspaceOverlay.Terminal(initialTab, autoRunActiveFile)) }
+            val safeTab = if (initialTab == 1 && !_uiState.value.settings.enableCloudFallbackRunner) 0 else initialTab
+            terminalController.setActivePaneTab(safeTab)
+            _uiState.update {
+                it.copy(
+                    overlay = WorkspaceOverlay.Terminal(safeTab, autoRunActiveFile),
+                    terminal = it.terminal.copy(isBottomPanelOpen = false)
+                )
+            }
             if (autoRunActiveFile) {
                 runActiveCodeFile()
             }
         }
+    }
+
+    fun switchTerminalToBottomSplit() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val tab = _uiState.value.terminal.activePaneTab
+        _uiState.update { it.copy(overlay = WorkspaceOverlay.None) }
+        terminalController.toggleBottomPanel(projectId, forceOpen = true, paneTab = tab)
     }
 
     fun createTerminalSession() {
@@ -1685,26 +1717,74 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTerminalSession(sessionId: String) = terminalController.selectSession(sessionId)
 
+    fun restartActiveTerminalSession() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.restartActiveSession(projectId)
+    }
+
     fun closeTerminalSession(sessionId: String) =
         terminalController.closeSession(sessionId, _uiState.value.activeProject?.id)
 
-    fun executeTerminalCommand(command: String) = terminalController.executeCommand(command)
-    fun clearTerminalSession() = terminalController.clearActiveSession()
-    fun interruptTerminalSession() = terminalController.interruptActiveSession()
+    fun clearTerminalSession() = terminalController.sessionManager.clearActiveScreen()
     fun updateRunnerStdin(stdin: String) = terminalController.updateRunnerStdin(stdin)
-    fun updateCustomRunnerUrl(url: String) = terminalController.updateCustomRunnerUrl(url)
+
+    fun refreshInstalledTermuxPackages() = terminalController.refreshInstalledRuntimes()
+
+    fun dismissMissingRuntimePrompt() = terminalController.dismissMissingRuntimePrompt()
+
+    fun installTermuxPackage(
+        pkg: TermuxExtensionPkg,
+        openPanel: Boolean = true,
+        runAfterRelativePath: String? = null
+    ) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.installPackageInTermux(pkg, projectId, openPanel, runAfterRelativePath)
+    }
+
+    fun uninstallTermuxPackage(pkg: TermuxExtensionPkg) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.uninstallPackageInTermux(pkg, projectId)
+    }
+
+    fun installCustomTermuxPackage(rawPackageNames: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.installCustomPackageInTermux(rawPackageNames, projectId)
+    }
+
+    fun runTermuxPkgUpdate() {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.runPkgUpdateInTermux(projectId)
+    }
 
     fun runActiveCodeFile(languageOverride: CodeLanguage? = null) {
         val projectId = _uiState.value.activeProject?.id ?: return
         val active = _uiState.value.activeTab
         if (active == null) {
-            showToast("Open a code file first, or pick a language starter")
+            showToast("Open a code file first, or install a language in Extensions")
             return
         }
         viewModelScope.launch {
             saveAllOpenTabs()
-            terminalController.runCodeFile(
+            terminalController.runFileInTermuxOrPrompt(
                 language = languageOverride ?: active.language,
+                fileName = active.name,
+                relativePath = active.relativePath,
+                projectId = projectId
+            )
+        }
+    }
+
+    fun runActiveFileInCloudFallback(enableSettingFirst: Boolean = false) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val active = _uiState.value.activeTab ?: return
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            if (enableSettingFirst && !_uiState.value.settings.enableCloudFallbackRunner) {
+                settingsRepository.updateSettings { it.copy(enableCloudFallbackRunner = true) }
+                _uiState.update { it.copy(settings = it.settings.copy(enableCloudFallbackRunner = true)) }
+            }
+            terminalController.runCodeFileInCloudFallback(
+                language = active.language,
                 fileName = active.name,
                 code = active.content.text,
                 projectId = projectId
@@ -1715,6 +1795,11 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun createStarterCodeFile(spec: RunnerRuntimeSpec) {
         val projectId = _uiState.value.activeProject?.id ?: return
         terminalController.createStarterScript(projectId, spec)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        terminalController.onCleared()
     }
 
     fun updateJsLabCode(code: String) {

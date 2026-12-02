@@ -285,6 +285,28 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.borderSubtle)
+                Spacer(Modifier.height(12.dp))
+                SectionHeader("Termux & Multi-Language Runner")
+                Spacer(Modifier.height(6.dp))
+                SettingToggleRow(
+                    title = "Enable Wandbox Cloud Fallback (Secondary)",
+                    subtitle = "Disabled by default. Primary execution runs directly inside Termux via pkg/apt runtimes.",
+                    checked = settings.enableCloudFallbackRunner,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(enableCloudFallbackRunner = v) } }
+                )
+                if (settings.enableCloudFallbackRunner) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = settings.customRunnerUrl,
+                        onValueChange = { v -> onUpdateSettings { it.copy(customRunnerUrl = v) } },
+                        label = { Text("Custom Cloud Runner URL (optional)") },
+                        placeholder = { Text("Leave blank for default Wandbox Linux API") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_custom_runner_url")
+                    )
+                }
                 Spacer(Modifier.height(28.dp))
             }
         }

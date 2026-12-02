@@ -152,13 +152,54 @@ class MultiLanguageRunner {
         }
     }
 
+    @Volatile
+    private var cachedWandboxCompilers: List<String>? = null
+
+    private fun resolveWandboxCompiler(fallbackCompiler: String): String {
+        val list = cachedWandboxCompilers ?: fetchWandboxCatalog().also {
+            if (it.isNotEmpty()) cachedWandboxCompilers = it
+        }
+        if (list.isEmpty()) return fallbackCompiler
+        if (fallbackCompiler in list) return fallbackCompiler
+        val prefix = fallbackCompiler.substringBefore('-') + "-"
+        val exactSuffix = if (fallbackCompiler.endsWith("-c")) "-c" else null
+        return list.firstOrNull { name ->
+            name.startsWith(prefix) && (exactSuffix == null || name.endsWith(exactSuffix)) && !name.endsWith("-head")
+        } ?: list.firstOrNull { name ->
+            name.startsWith(prefix) && (exactSuffix == null || name.endsWith(exactSuffix))
+        } ?: fallbackCompiler
+    }
+
+    private fun fetchWandboxCatalog(): List<String> {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://wandbox.org/api/list.json")
+                .header("User-Agent", "RonIDE-Android")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val raw = resp.body?.string() ?: return emptyList()
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val name = arr.optJSONObject(i)?.optString("name", "").orEmpty()
+                        if (name.isNotBlank()) add(name)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun runViaWandbox(
         spec: RunnerRuntimeSpec,
         code: String,
         stdin: String,
         startMs: Long
     ): CodeRunResult? {
-        val compiler = spec.wandboxCompiler ?: return null
+        val fallback = spec.wandboxCompiler ?: return null
+        val compiler = resolveWandboxCompiler(fallback)
         return runCatching {
             val payload = JSONObject().apply {
                 put("compiler", compiler)

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.History
@@ -66,6 +67,10 @@ fun CommandPaletteDialog(
     onDismiss: () -> Unit,
     onOpenFile: (String) -> Unit,
     onRunPreview: () -> Unit,
+    onSmartRun: () -> Unit,
+    onToggleBottomTerminal: () -> Unit,
+    onOpenFullTerminal: () -> Unit,
+    onOpenExtensions: () -> Unit,
     onFormatCode: () -> Unit,
     onSaveFile: () -> Unit,
     onToggleFind: () -> Unit,
@@ -97,7 +102,11 @@ fun CommandPaletteDialog(
 
     val commands = remember(allFiles) {
         buildList {
-            add(PaletteCommand("run", "Run Live Preview", "Launch WebView preview & DevTools", Icons.Rounded.PlayArrow, onRunPreview))
+            add(PaletteCommand("smartrun", "Run Active File", "Auto-run Web Preview, Termux Shell, or Code Runner", Icons.Rounded.PlayArrow, onSmartRun))
+            add(PaletteCommand("termux_split", "Toggle Bottom Termux Panel", "Show/hide split Termux terminal under editor", Icons.Rounded.Terminal, onToggleBottomTerminal))
+            add(PaletteCommand("termux_full", "Open Full-Screen Termux Terminal", "Multi-session native Termux PTY", Icons.Rounded.Terminal, onOpenFullTerminal))
+            add(PaletteCommand("extensions", "Open Extensions & Languages", "Install Python, Node, Clang, Go, Rust via pkg/apt", Icons.Rounded.Extension, onOpenExtensions))
+            add(PaletteCommand("run", "Run Live Web Preview", "Launch WebView preview & DevTools", Icons.Rounded.PlayArrow, onRunPreview))
             add(PaletteCommand("format", "Format / Beautify Code", "Auto-indent current file", Icons.Rounded.AutoFixHigh, onFormatCode))
             add(PaletteCommand("emmet", "Expand Emmet Abbreviation", "Expand shorthand at cursor", Icons.Rounded.Bolt, onExpandEmmet))
             add(PaletteCommand("find", "Find & Replace in File", "Search current editor tab", Icons.Rounded.FindReplace, onToggleFind))

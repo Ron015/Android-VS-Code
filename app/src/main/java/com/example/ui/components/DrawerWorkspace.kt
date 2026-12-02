@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -83,6 +84,8 @@ import com.example.data.model.GitFileChange
 import com.example.data.model.GitFileStatus
 import com.example.data.model.ProjectInfo
 import com.example.data.model.ProjectTemplate
+import com.example.data.terminal.RunnerRuntimeSpec
+import com.example.data.terminal.TermuxExtensionPkg
 import com.example.ui.theme.IdeThemes
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.viewmodel.IdeUiState
@@ -128,8 +131,15 @@ fun DrawerWorkspace(
     onInsertSnippet: (CodeSnippet) -> Unit,
     onAddSnippet: (String, String, CodeLanguage, String) -> Unit,
     onDeleteSnippet: (String) -> Unit,
+    onInstallExtension: (TermuxExtensionPkg) -> Unit,
+    onUninstallExtension: (TermuxExtensionPkg) -> Unit,
+    onInstallCustomPackage: (String) -> Unit,
+    onRunPkgUpdate: () -> Unit,
+    onRefreshInstalledExtensions: () -> Unit,
+    onCreateStarterFromExtension: (RunnerRuntimeSpec) -> Unit,
     onOpenGitHubHub: () -> Unit,
     onOpenLocalHistory: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onOpenJsLab: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -198,6 +208,14 @@ fun DrawerWorkspace(
                     tag = "rail_snippets",
                     onClick = { onSelectDrawerTab(DrawerTab.SNIPPETS) }
                 )
+                RailButton(
+                    icon = Icons.Rounded.Extension,
+                    label = "Extensions & Languages",
+                    badgeCount = state.terminal.installedPackageIds.size,
+                    selected = state.drawerTab == DrawerTab.EXTENSIONS,
+                    tag = "rail_extensions",
+                    onClick = { onSelectDrawerTab(DrawerTab.EXTENSIONS) }
+                )
             }
 
             Column(
@@ -220,6 +238,13 @@ fun DrawerWorkspace(
                 )
                 RailButton(
                     icon = Icons.Rounded.Terminal,
+                    label = "Termux",
+                    selected = false,
+                    tag = "rail_termux",
+                    onClick = onOpenTerminal
+                )
+                RailButton(
+                    icon = Icons.Rounded.Code,
                     label = "JS Lab",
                     selected = false,
                     tag = "rail_js_lab",
@@ -306,6 +331,18 @@ fun DrawerWorkspace(
                     onInsert = onInsertSnippet,
                     onAddClick = { showNewSnippetDialog = true },
                     onDelete = onDeleteSnippet
+                )
+
+                DrawerTab.EXTENSIONS -> ExtensionsPanel(
+                    installedIds = state.terminal.installedPackageIds,
+                    installingIds = state.terminal.installingPackageIds,
+                    onInstallPackage = onInstallExtension,
+                    onUninstallPackage = onUninstallExtension,
+                    onInstallCustomPackage = onInstallCustomPackage,
+                    onRunPkgUpdate = onRunPkgUpdate,
+                    onRefreshInstalled = onRefreshInstalledExtensions,
+                    onCreateStarter = onCreateStarterFromExtension,
+                    onOpenTerminal = onOpenTerminal
                 )
             }
         }

@@ -92,7 +92,8 @@ enum class DrawerTab(val label: String) {
     PROJECTS("Projects"),
     SEARCH("Search"),
     GIT("Git"),
-    SNIPPETS("Snippets")
+    SNIPPETS("Snippets"),
+    EXTENSIONS("Extensions")
 }
 
 enum class ViewportMode(val label: String, val widthDp: Int?) {
@@ -412,31 +413,17 @@ data class EditorSettings(
     val tabletSplitMode: Boolean = false,
     val gitAuthorName: String = "Developer",
     val gitAuthorEmail: String = "dev@spckstudio.local",
-    val gitToken: String = ""
+    val gitToken: String = "",
+    val enableCloudFallbackRunner: Boolean = false,
+    val customRunnerUrl: String = ""
 )
 
-enum class TerminalLineType {
-    PROMPT,
-    STDOUT,
-    STDERR,
-    SYSTEM,
-    SUCCESS
-}
-
-data class TerminalLine(
-    val id: Long,
-    val text: String,
-    val type: TerminalLineType = TerminalLineType.STDOUT
-)
-
-data class TerminalSession(
+data class TermuxSessionMeta(
     val id: String,
     val title: String,
     val workingDirPath: String,
-    val lines: List<TerminalLine> = emptyList(),
-    val commandHistory: List<String> = emptyList(),
-    val envVars: Map<String, String> = emptyMap(),
-    val isRunning: Boolean = false
+    val isRunning: Boolean = true,
+    val exitStatus: Int? = null
 )
 
 data class CodeRunResult(

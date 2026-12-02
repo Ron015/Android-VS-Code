@@ -40,6 +40,8 @@ class SettingsRepository(private val context: Context) {
         val GIT_NAME = stringPreferencesKey("git_name")
         val GIT_EMAIL = stringPreferencesKey("git_email")
         val GIT_TOKEN = stringPreferencesKey("git_token")
+        val ENABLE_CLOUD_FALLBACK = booleanPreferencesKey("enable_cloud_fallback")
+        val CUSTOM_RUNNER_URL = stringPreferencesKey("custom_runner_url")
         val CUSTOM_SNIPPETS = stringPreferencesKey("custom_snippets_json")
         val LAST_PROJECT_ID = stringPreferencesKey("last_project_id")
         val GITHUB_ACCOUNTS = stringPreferencesKey("github_accounts_json")
@@ -65,7 +67,9 @@ class SettingsRepository(private val context: Context) {
             tabletSplitMode = prefs[Keys.TABLET_SPLIT] ?: false,
             gitAuthorName = prefs[Keys.GIT_NAME] ?: "Developer",
             gitAuthorEmail = prefs[Keys.GIT_EMAIL] ?: "dev@spckstudio.local",
-            gitToken = prefs[Keys.GIT_TOKEN] ?: ""
+            gitToken = prefs[Keys.GIT_TOKEN] ?: "",
+            enableCloudFallbackRunner = prefs[Keys.ENABLE_CLOUD_FALLBACK] ?: false,
+            customRunnerUrl = prefs[Keys.CUSTOM_RUNNER_URL] ?: ""
         )
     }
 
@@ -144,7 +148,9 @@ class SettingsRepository(private val context: Context) {
                 tabletSplitMode = prefs[Keys.TABLET_SPLIT] ?: false,
                 gitAuthorName = prefs[Keys.GIT_NAME] ?: "Developer",
                 gitAuthorEmail = prefs[Keys.GIT_EMAIL] ?: "dev@spckstudio.local",
-                gitToken = prefs[Keys.GIT_TOKEN] ?: ""
+                gitToken = prefs[Keys.GIT_TOKEN] ?: "",
+                enableCloudFallbackRunner = prefs[Keys.ENABLE_CLOUD_FALLBACK] ?: false,
+                customRunnerUrl = prefs[Keys.CUSTOM_RUNNER_URL] ?: ""
             )
             val updated = transform(current)
             prefs[Keys.THEME] = updated.theme.name
@@ -163,6 +169,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GIT_NAME] = updated.gitAuthorName
             prefs[Keys.GIT_EMAIL] = updated.gitAuthorEmail
             prefs[Keys.GIT_TOKEN] = updated.gitToken
+            prefs[Keys.ENABLE_CLOUD_FALLBACK] = updated.enableCloudFallbackRunner
+            prefs[Keys.CUSTOM_RUNNER_URL] = updated.customRunnerUrl
         }
     }
 

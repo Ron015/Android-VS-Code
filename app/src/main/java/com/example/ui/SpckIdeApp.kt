@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
@@ -67,16 +68,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.DrawerTab
 import com.example.data.model.WorkspaceOverlay
+import com.example.ui.components.BottomTermuxPanel
 import com.example.ui.components.CodeEditorPane
 import com.example.ui.components.CommandPaletteDialog
 import com.example.ui.components.CommitDiffViewerScreen
 import com.example.ui.components.DiffViewerScreen
 import com.example.ui.components.DrawerWorkspace
+import com.example.ui.components.FullScreenTermuxScreen
 import com.example.ui.components.GitHubHubScreen
 import com.example.ui.components.JsLabScreen
 import com.example.ui.components.LivePreviewScreen
 import com.example.ui.components.LocalHistoryScreen
+import com.example.ui.components.MissingRuntimeInstallDialog
 import com.example.ui.components.OpenTabsBar
 import com.example.ui.components.PatchDiffViewerScreen
 import com.example.ui.components.RevisionDiffViewerScreen
@@ -114,6 +119,12 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
         viewModel.consumeStatusMessage()
     }
 
+    val openExtensionsDrawer: () -> Unit = {
+        viewModel.closeOverlay()
+        viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
+        scope.launch { drawerState.open() }
+    }
+
     SpckStudioTheme(themeId = state.settings.theme) {
         val palette = LocalSyntaxPalette.current
 
@@ -137,6 +148,29 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                     code = state.jsLabCode,
                     settings = state.settings,
                     onCodeChange = viewModel::updateJsLabCode,
+                    onBack = viewModel::closeOverlay
+                )
+            }
+
+            is WorkspaceOverlay.Terminal -> {
+                FullScreenTermuxScreen(
+                    terminalState = state.terminal,
+                    sessionManager = viewModel.termuxSessionManager,
+                    activeTab = state.activeTab,
+                    projectName = state.activeProject?.name ?: "RonIDE",
+                    settings = state.settings,
+                    onSelectPaneTab = viewModel::setTerminalPaneTab,
+                    onSelectSession = viewModel::selectTerminalSession,
+                    onNewSession = viewModel::createTerminalSession,
+                    onCloseSession = viewModel::closeTerminalSession,
+                    onRestartSession = viewModel::restartActiveTerminalSession,
+                    onClearScreen = viewModel::clearTerminalSession,
+                    onRunActiveFile = { viewModel.runActiveCodeFile() },
+                    onRunCloudFallback = { viewModel.runActiveFileInCloudFallback(enableSettingFirst = false) },
+                    onOpenExtensions = openExtensionsDrawer,
+                    onStdinChange = viewModel::updateRunnerStdin,
+                    onCreateStarter = viewModel::createStarterCodeFile,
+                    onSwitchToBottomSplit = viewModel::switchTerminalToBottomSplit,
                     onBack = viewModel::closeOverlay
                 )
             }
@@ -320,6 +354,23 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             },
                             onAddSnippet = viewModel::addCustomSnippet,
                             onDeleteSnippet = viewModel::deleteCustomSnippet,
+                            onInstallExtension = { pkg ->
+                                viewModel.installTermuxPackage(pkg, openPanel = true, runAfterRelativePath = null)
+                            },
+                            onUninstallExtension = { pkg ->
+                                viewModel.uninstallTermuxPackage(pkg)
+                            },
+                            onInstallCustomPackage = { raw ->
+                                viewModel.installCustomTermuxPackage(raw)
+                            },
+                            onRunPkgUpdate = {
+                                viewModel.runTermuxPkgUpdate()
+                            },
+                            onRefreshInstalledExtensions = viewModel::refreshInstalledTermuxPackages,
+                            onCreateStarterFromExtension = { spec ->
+                                viewModel.createStarterCodeFile(spec)
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                            },
                             onOpenGitHubHub = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openGitHubHub()
@@ -327,6 +378,10 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onOpenLocalHistory = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openLocalHistory()
+                            },
+                            onOpenTerminal = {
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openTerminal(initialTab = 0)
                             },
                             onOpenJsLab = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
@@ -350,9 +405,17 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     branchName = if (state.gitState.isInitialized) state.gitState.currentBranch else null,
                                     canUndo = state.activeTab?.undoStack?.isNotEmpty() == true,
                                     canRedo = state.activeTab?.redoStack?.isNotEmpty() == true,
+                                    isBottomTerminalOpen = state.terminal.isBottomPanelOpen,
                                     showMenuIcon = !usePermanentSidebar,
                                     onMenuClick = { scope.launch { drawerState.open() } },
+                                    onSmartRun = { viewModel.smartRunActiveFile() },
                                     onRunPreview = { viewModel.launchPreview() },
+                                    onToggleBottomTerminal = { viewModel.toggleBottomTerminal() },
+                                    onOpenFullTerminal = { viewModel.openTerminal(initialTab = 0) },
+                                    onOpenExtensions = {
+                                        viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
+                                        if (!usePermanentSidebar) scope.launch { drawerState.open() }
+                                    },
                                     onUndo = viewModel::undo,
                                     onRedo = viewModel::redo,
                                     onToggleFind = { viewModel.toggleFindReplace() },
@@ -422,6 +485,33 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onOpenJsLab = viewModel::openJsLab,
                                     modifier = Modifier.weight(1f)
                                 )
+
+                                if (state.terminal.isBottomPanelOpen) {
+                                    HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)
+                                    BottomTermuxPanel(
+                                        terminalState = state.terminal,
+                                        sessionManager = viewModel.termuxSessionManager,
+                                        activeTab = state.activeTab,
+                                        settings = state.settings,
+                                        onResizeByDp = viewModel::resizeBottomTerminalBy,
+                                        onSelectPaneTab = viewModel::setTerminalPaneTab,
+                                        onSelectSession = viewModel::selectTerminalSession,
+                                        onNewSession = viewModel::createTerminalSession,
+                                        onCloseSession = viewModel::closeTerminalSession,
+                                        onRestartSession = viewModel::restartActiveTerminalSession,
+                                        onClearScreen = viewModel::clearTerminalSession,
+                                        onRunActiveFile = { viewModel.runActiveCodeFile() },
+                                        onRunCloudFallback = { viewModel.runActiveFileInCloudFallback(enableSettingFirst = false) },
+                                        onOpenExtensions = {
+                                            viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
+                                            if (!usePermanentSidebar) scope.launch { drawerState.open() }
+                                        },
+                                        onStdinChange = viewModel::updateRunnerStdin,
+                                        onCreateStarter = viewModel::createStarterCodeFile,
+                                        onExpandFullScreen = { viewModel.openTerminal(state.terminal.activePaneTab) },
+                                        onClosePanel = { viewModel.toggleBottomTerminal(forceOpen = false) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -458,6 +548,10 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 onDismiss = { viewModel.setCommandPaletteVisible(false) },
                 onOpenFile = { viewModel.openFile(it) },
                 onRunPreview = { viewModel.launchPreview() },
+                onSmartRun = { viewModel.smartRunActiveFile() },
+                onToggleBottomTerminal = { viewModel.toggleBottomTerminal() },
+                onOpenFullTerminal = { viewModel.openTerminal(initialTab = 0) },
+                onOpenExtensions = openExtensionsDrawer,
                 onFormatCode = viewModel::formatActiveFile,
                 onSaveFile = viewModel::saveActiveFile,
                 onToggleFind = { viewModel.toggleFindReplace(true) },
@@ -487,6 +581,35 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 }
             )
         }
+
+        state.terminal.missingRuntimePrompt?.let { prompt ->
+            MissingRuntimeInstallDialog(
+                prompt = prompt,
+                cloudFallbackEnabled = state.settings.enableCloudFallbackRunner,
+                onInstallAndRun = {
+                    viewModel.installTermuxPackage(
+                        pkg = prompt.pkg,
+                        openPanel = true,
+                        runAfterRelativePath = prompt.relativePath
+                    )
+                },
+                onInstallOnly = {
+                    viewModel.installTermuxPackage(
+                        pkg = prompt.pkg,
+                        openPanel = true,
+                        runAfterRelativePath = null
+                    )
+                },
+                onOpenExtensions = {
+                    viewModel.dismissMissingRuntimePrompt()
+                    openExtensionsDrawer()
+                },
+                onRunCloudFallback = { enableFirst ->
+                    viewModel.runActiveFileInCloudFallback(enableSettingFirst = enableFirst)
+                },
+                onDismiss = viewModel::dismissMissingRuntimePrompt
+            )
+        }
     }
 }
 
@@ -496,9 +619,14 @@ private fun IdeTopToolbar(
     branchName: String?,
     canUndo: Boolean,
     canRedo: Boolean,
+    isBottomTerminalOpen: Boolean,
     showMenuIcon: Boolean,
     onMenuClick: () -> Unit,
+    onSmartRun: () -> Unit,
     onRunPreview: () -> Unit,
+    onToggleBottomTerminal: () -> Unit,
+    onOpenFullTerminal: () -> Unit,
+    onOpenExtensions: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleFind: () -> Unit,
@@ -566,42 +694,53 @@ private fun IdeTopToolbar(
             IconButton(
                 onClick = onUndo,
                 enabled = canUndo,
-                modifier = Modifier.size(40.dp).testTag("toolbar_undo_btn")
+                modifier = Modifier.size(38.dp).testTag("toolbar_undo_btn")
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "Undo",
                     tint = if (canUndo) palette.textPrimary else palette.gutterText.copy(alpha = 0.4f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             IconButton(
                 onClick = onRedo,
                 enabled = canRedo,
-                modifier = Modifier.size(40.dp).testTag("toolbar_redo_btn")
+                modifier = Modifier.size(38.dp).testTag("toolbar_redo_btn")
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.Redo,
                     contentDescription = "Redo",
                     tint = if (canRedo) palette.textPrimary else palette.gutterText.copy(alpha = 0.4f),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            IconButton(
+                onClick = onToggleBottomTerminal,
+                modifier = Modifier.size(38.dp).testTag("toolbar_terminal_btn")
+            ) {
+                Icon(
+                    Icons.Rounded.Terminal,
+                    contentDescription = "Toggle Bottom Termux Terminal",
+                    tint = if (isBottomTerminalOpen) palette.accent else palette.textPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(
                 onClick = onOpenCommandPalette,
-                modifier = Modifier.size(40.dp).testTag("toolbar_command_palette_btn")
+                modifier = Modifier.size(38.dp).testTag("toolbar_command_palette_btn")
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = "Command Palette", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Search, contentDescription = "Command Palette", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
             }
 
-            // Signature Green Run Preview Pill
+            // Signature Green Smart Run Pill (Web Preview / Termux Shell / Multi-Language Runner)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = palette.runGreen,
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onRunPreview)
+                    .clickable(onClick = onSmartRun)
                     .testTag("toolbar_run_preview_btn")
             ) {
                 Row(
@@ -611,7 +750,7 @@ private fun IdeTopToolbar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Run Live Preview",
+                        contentDescription = "Run Active File",
                         tint = Color(0xFF042F1E),
                         modifier = Modifier.size(18.dp)
                     )
@@ -627,11 +766,26 @@ private fun IdeTopToolbar(
             Box {
                 IconButton(
                     onClick = { showOverflow = true },
-                    modifier = Modifier.size(40.dp).testTag("toolbar_more_btn")
+                    modifier = Modifier.size(38.dp).testTag("toolbar_more_btn")
                 ) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = "More actions", tint = palette.textPrimary)
                 }
                 DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                        text = { Text("Full-Screen Termux Terminal") },
+                        onClick = { showOverflow = false; onOpenFullTerminal() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null) },
+                        text = { Text("Extensions & Languages (pkg/apt)") },
+                        onClick = { showOverflow = false; onOpenExtensions() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                        text = { Text("Live Web Preview") },
+                        onClick = { showOverflow = false; onRunPreview() }
+                    )
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.Save, contentDescription = null) },
                         text = { Text("Save File") },
