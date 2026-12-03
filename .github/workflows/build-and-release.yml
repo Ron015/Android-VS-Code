@@ -1,168 +1,54 @@
-name: Build APK & Release
+
+name: Fast Android Debug APK
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    tags:
-      - "v*"
-  pull_request:
-    branches:
-      - main
-      - master
   workflow_dispatch:
-    inputs:
-      create_release:
-        description: "Publish a GitHub Release with the compiled APKs"
-        type: boolean
-        default: true
-      tag_name:
-        description: "Release tag (e.g. v1.0.0). Leave empty for auto-tag."
-        type: string
-        required: false
-        default: ""
-      release_name:
-        description: "Release title (optional)"
-        type: string
-        required: false
-        default: ""
-      prerelease:
-        description: "Mark as pre-release"
-        type: boolean
-        default: false
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
-
 jobs:
-  build-apk:
-    name: Build Android APK
+  build:
+    name: Build Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Cache Android SDK & Build Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.android/build-cache
-            ${{ env.ANDROID_HOME }}/platforms/android-36.1
-            ${{ env.ANDROID_HOME }}/build-tools/36.0.0
-          key: android-sdk-36.1-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/libs.versions.toml') }}
-          restore-keys: |
-            android-sdk-36.1-${{ runner.os }}-
-
-      - name: Accept Android SDK licenses
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-
-      - name: Set up Gradle System & Cache
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
-          cache-disabled: false
-          cache-read-only: false
 
-      - name: Prepare signing keystores
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Build Debug APK
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          fi
-
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "Using production upload keystore from GitHub Secrets."
-            echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
-          else
-            echo "::notice::KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets not set; generating a temporary keystore for this build."
-            TEMP_PASS="ronide-ci-build-key"
-            keytool -genkeypair -v \
-              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
-              -storepass "${TEMP_PASS}" \
-              -keypass "${TEMP_PASS}" \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 3650 \
-              -dname "CN=RonIDE, OU=CI, O=RonIDE, L=Unknown, ST=Unknown, C=US"
-            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build Release and Debug APKs (System Gradle + Build Cache)
-        run: |
-          gradle :app:assembleRelease :app:assembleDebug \
+          chmod +x gradlew
+          ./gradlew assembleDebug \
             --build-cache \
             --parallel \
-            --configuration-cache \
-            --no-daemon \
-            --stacktrace
+            --no-daemon
 
-      - name: Prepare release artifacts
-        id: meta
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          else
-            TAG="v1.0.${GITHUB_RUN_NUMBER}"
-          fi
-
-          TITLE="${{ inputs.release_name }}"
-          if [ -z "$TITLE" ]; then
-            TITLE="RonIDE ${TAG}"
-          fi
-
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
-
-          mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/RonIDE-${TAG}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/RonIDE-${TAG}-debug.apk"
-
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh dist/
-
-      - name: Upload APK build artifacts
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RonIDE-${{ steps.meta.outputs.tag }}-apks
-          path: dist/*
+          name: Android-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: ${{ steps.meta.outputs.title }}
+          files: app/build/outputs/apk/debug/*.apk
           generate_release_notes: true
-          prerelease: ${{ inputs.prerelease == true }}
-          files: |
-            dist/RonIDE-*-release.apk
-            dist/RonIDE-*-debug.apk
-            dist/SHA256SUMS.txt
+          prerelease: false
