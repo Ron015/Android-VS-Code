@@ -400,6 +400,30 @@ final class TermuxInstaller {
             Logger.logWarn(LOG_TAG, "Failed writing 99-ronide.conf: " + e.getMessage());
         }
 
+        // Write profile.d script so login/subshells inherit relocated TERMINFO and TLS paths
+        try {
+            File profileD = new File(prefixDir, "etc/profile.d");
+            profileD.mkdirs();
+            File envScript = new File(profileD, "ronide-env.sh");
+            String scriptContent =
+                "export PREFIX=\"" + newPrefixPath + "\"\n" +
+                "export TERMINFO=\"" + newPrefixPath + "/share/terminfo\"\n" +
+                "export TERMINFO_DIRS=\"" + newPrefixPath + "/share/terminfo\"\n" +
+                "export LD_LIBRARY_PATH=\"" + newPrefixPath + "/lib\"\n" +
+                "export SSL_CERT_FILE=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
+                "export SSL_CERT_DIR=\"" + newPrefixPath + "/etc/tls/certs\"\n" +
+                "export CURL_CA_BUNDLE=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
+                "export GIT_SSL_CAINFO=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
+                "export INPUTRC=\"" + newPrefixPath + "/etc/inputrc\"\n" +
+                "export APT_CONFIG=\"" + newPrefixPath + "/etc/apt/apt.conf.d/99-ronide.conf\"\n" +
+                "export DPKG_ADMINDIR=\"" + newPrefixPath + "/var/lib/dpkg\"\n";
+            try (FileOutputStream fos = new FileOutputStream(envScript)) {
+                fos.write(scriptContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed writing ronide-env.sh: " + e.getMessage());
+        }
+
         // Write marker indicating prefix scripts have been relocated
         try {
             File marker = new File(prefixDir, ".ronide_bootstrap_v1");

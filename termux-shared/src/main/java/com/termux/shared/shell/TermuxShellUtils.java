@@ -117,11 +117,25 @@ public class TermuxShellUtils {
             String sysPath = System.getenv("PATH");
             environment.add("PATH=" + (sysPath != null && !sysPath.isEmpty() ? sysPath : "/system/bin:/system/xbin:/sbin"));
         } else {
+            String prefixPath = TermuxConstants.TERMUX_PREFIX_DIR_PATH;
+            String homePath = TermuxConstants.TERMUX_HOME_DIR_PATH;
             environment.add("LANG=en_US.UTF-8");
             environment.add("PATH=" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":/system/bin:/system/xbin:/sbin");
             environment.add("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
-            environment.add("APT_CONFIG=" + TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/apt.conf.d/99-ronide.conf");
-            environment.add("DPKG_ADMINDIR=" + TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/var/lib/dpkg");
+            environment.add("TERMINFO=" + prefixPath + "/share/terminfo");
+            environment.add("TERMINFO_DIRS=" + prefixPath + "/share/terminfo");
+            environment.add("SSL_CERT_FILE=" + prefixPath + "/etc/tls/cert.pem");
+            environment.add("SSL_CERT_DIR=" + prefixPath + "/etc/tls/certs");
+            environment.add("CURL_CA_BUNDLE=" + prefixPath + "/etc/tls/cert.pem");
+            environment.add("GIT_SSL_CAINFO=" + prefixPath + "/etc/tls/cert.pem");
+            environment.add("INPUTRC=" + prefixPath + "/etc/inputrc");
+            environment.add("MANPATH=" + prefixPath + "/share/man");
+            environment.add("PKG_CONFIG_PATH=" + prefixPath + "/lib/pkgconfig:" + prefixPath + "/share/pkgconfig");
+            environment.add("XDG_CONFIG_HOME=" + homePath + "/.config");
+            environment.add("XDG_DATA_HOME=" + homePath + "/.local/share");
+            environment.add("XDG_CACHE_HOME=" + homePath + "/.cache");
+            environment.add("APT_CONFIG=" + prefixPath + "/etc/apt/apt.conf.d/99-ronide.conf");
+            environment.add("DPKG_ADMINDIR=" + prefixPath + "/var/lib/dpkg");
             environment.add("PWD=" + workingDirectory);
             environment.add("TMPDIR=" + TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
         }

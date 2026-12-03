@@ -214,6 +214,20 @@ class TermuxSessionManager(
         if (prefixLib.isDirectory) {
             envMap["LD_LIBRARY_PATH"] = prefixLib.absolutePath
         }
+        val terminfoDir = File(prefixDir, "share/terminfo")
+        envMap["TERMINFO"] = terminfoDir.absolutePath
+        envMap["TERMINFO_DIRS"] = terminfoDir.absolutePath
+        val certFile = File(prefixDir, "etc/tls/cert.pem").absolutePath
+        envMap["SSL_CERT_FILE"] = certFile
+        envMap["SSL_CERT_DIR"] = File(prefixDir, "etc/tls/certs").absolutePath
+        envMap["CURL_CA_BUNDLE"] = certFile
+        envMap["GIT_SSL_CAINFO"] = certFile
+        envMap["INPUTRC"] = File(prefixDir, "etc/inputrc").absolutePath
+        envMap["MANPATH"] = File(prefixDir, "share/man").absolutePath
+        envMap["PKG_CONFIG_PATH"] = "${File(prefixDir, "lib/pkgconfig").absolutePath}:${File(prefixDir, "share/pkgconfig").absolutePath}"
+        envMap["XDG_CONFIG_HOME"] = File(homeDir, ".config").absolutePath
+        envMap["XDG_DATA_HOME"] = File(homeDir, ".local/share").absolutePath
+        envMap["XDG_CACHE_HOME"] = File(homeDir, ".cache").absolutePath
         val aptConf = File(prefixDir, "etc/apt/apt.conf.d/99-ronide.conf")
         if (aptConf.exists()) {
             envMap["APT_CONFIG"] = aptConf.absolutePath
