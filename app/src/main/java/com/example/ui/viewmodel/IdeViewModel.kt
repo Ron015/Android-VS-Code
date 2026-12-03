@@ -39,6 +39,7 @@ import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.editor.EmmetAndCompletion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -122,6 +124,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     val termuxSessionManager get() = terminalController.sessionManager
 
     private var diagnosticsJob: Job? = null
+    private var completionsJob: Job? = null
+    private var lastUndoSnapshotMs: Long = 0L
     private var consoleIdSeq = 1L
 
     init {
@@ -172,7 +176,10 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun selectDrawerTab(tab: DrawerTab) {
         _uiState.update { it.copy(drawerTab = tab) }
         if (tab == DrawerTab.GIT) refreshGit()
-        if (tab == DrawerTab.EXTENSIONS) terminalController.refreshInstalledRuntimes()
+        if (tab == DrawerTab.EXTENSIONS) {
+            terminalController.ensureRepoCatalogLoaded()
+            terminalController.refreshInstalledRuntimes()
+        }
     }
 
     fun toggleFolderExpanded(relativePath: String) {
@@ -358,8 +365,18 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val textChanged = adjustedValue.text != oldText
-        val updatedUndo = if (textChanged) {
-            (active.undoStack + active.content).takeLast(80)
+        val now = System.currentTimeMillis()
+        val maxUndo = if (adjustedValue.text.length > 50_000) 15 else 45
+        val shouldRecordUndo = textChanged && (
+            active.undoStack.isEmpty() ||
+                kotlin.math.abs(adjustedValue.text.length - oldText.length) > 1 ||
+                (now - lastUndoSnapshotMs) > 350L
+            )
+        if (shouldRecordUndo) {
+            lastUndoSnapshotMs = now
+        }
+        val updatedUndo = if (shouldRecordUndo) {
+            (active.undoStack + active.content).takeLast(maxUndo)
         } else active.undoStack
 
         val updatedTab = active.copy(
@@ -368,24 +385,25 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             redoStack = if (textChanged) emptyList() else active.redoStack
         )
 
-        val completions = if (state.settings.showAutocomplete && adjustedValue.selection.collapsed) {
-            EmmetAndCompletion.getCompletions(
-                text = adjustedValue.text,
-                cursorPos = adjustedValue.selection.start,
-                language = active.language,
-                customSnippets = state.customSnippets
-            )
-        } else emptyList()
-
         _uiState.update { s ->
             s.copy(
                 openTabs = s.openTabs.map { if (it.relativePath == active.relativePath) updatedTab else it },
-                completions = completions
+                completions = if (!textChanged || !state.settings.showAutocomplete) emptyList() else s.completions
             )
         }
 
         if (textChanged) {
             scheduleDiagnostics(adjustedValue.text, active.language)
+            if (state.settings.showAutocomplete && adjustedValue.selection.collapsed) {
+                scheduleCompletions(
+                    text = adjustedValue.text,
+                    cursorPos = adjustedValue.selection.start,
+                    language = active.language,
+                    customSnippets = state.customSnippets
+                )
+            } else {
+                completionsJob?.cancel()
+            }
         }
     }
 
@@ -1728,7 +1746,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun clearTerminalSession() = terminalController.sessionManager.clearActiveScreen()
     fun updateRunnerStdin(stdin: String) = terminalController.updateRunnerStdin(stdin)
 
-    fun refreshInstalledTermuxPackages() = terminalController.refreshInstalledRuntimes()
+    fun refreshInstalledTermuxPackages() = terminalController.syncTermuxRepoCatalog(forceRefresh = true)
 
     fun dismissMissingRuntimePrompt() = terminalController.dismissMissingRuntimePrompt()
 
@@ -1795,6 +1813,31 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun createStarterCodeFile(spec: RunnerRuntimeSpec) {
         val projectId = _uiState.value.activeProject?.id ?: return
         terminalController.createStarterScript(projectId, spec)
+    }
+
+    fun openX11Display(displayNumber: Int? = null) {
+        terminalController.openX11Display(displayNumber)
+    }
+
+    fun createNewX11Display() {
+        terminalController.createNewX11Display()
+    }
+
+    fun selectX11Display(displayNumber: Int) {
+        terminalController.selectX11Display(displayNumber)
+    }
+
+    fun closeX11Display(displayNumber: Int) {
+        terminalController.closeX11Display(displayNumber)
+    }
+
+    fun resizeX11Display(displayNumber: Int, width: Int, height: Int) {
+        terminalController.resizeX11Display(displayNumber, width, height)
+    }
+
+    fun runCommandOnX11Display(displayNumber: Int, command: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        terminalController.runCommandOnX11Display(displayNumber, command, projectId)
     }
 
     override fun onCleared() {
@@ -1882,17 +1925,24 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun reloadOpenTabsFromDisk() {
         val projectId = _uiState.value.activeProject?.id ?: return
-        val updatedTabs = _uiState.value.openTabs.mapNotNull { tab ->
-            val file = fileRepository.resolveProjectFile(projectId, tab.relativePath)
-            if (file != null && file.exists()) {
-                val diskText = file.readText()
-                tab.copy(
-                    content = TextFieldValue(diskText, TextRange(0)),
-                    savedContent = diskText,
-                    undoStack = emptyList(),
-                    redoStack = emptyList()
-                )
-            } else null
+        val currentTabs = _uiState.value.openTabs
+        val updatedTabs = withContext(Dispatchers.IO) {
+            currentTabs.mapNotNull { tab ->
+                val file = fileRepository.resolveProjectFile(projectId, tab.relativePath)
+                if (file != null && file.exists()) {
+                    val diskText = runCatching { file.readText() }.getOrNull() ?: return@mapNotNull null
+                    if (diskText == tab.savedContent && !tab.isDirty) {
+                        tab
+                    } else {
+                        tab.copy(
+                            content = TextFieldValue(diskText, TextRange(0)),
+                            savedContent = diskText,
+                            undoStack = emptyList(),
+                            redoStack = emptyList()
+                        )
+                    }
+                } else null
+            }
         }
         _uiState.update { state ->
             state.copy(
@@ -1918,11 +1968,42 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun scheduleCompletions(
+        text: String,
+        cursorPos: Int,
+        language: CodeLanguage,
+        customSnippets: List<CodeSnippet>
+    ) {
+        completionsJob?.cancel()
+        if (text.length > 80_000) {
+            _uiState.update { if (it.completions.isEmpty()) it else it.copy(completions = emptyList()) }
+            return
+        }
+        completionsJob = viewModelScope.launch {
+            delay(85)
+            val items = withContext(Dispatchers.Default) {
+                EmmetAndCompletion.getCompletions(
+                    text = text,
+                    cursorPos = cursorPos,
+                    language = language,
+                    customSnippets = customSnippets
+                )
+            }
+            _uiState.update { it.copy(completions = items) }
+        }
+    }
+
     private fun scheduleDiagnostics(code: String, language: CodeLanguage) {
         diagnosticsJob?.cancel()
+        if (code.length > 80_000) {
+            _uiState.update { if (it.diagnostics.isEmpty()) it else it.copy(diagnostics = emptyList()) }
+            return
+        }
         diagnosticsJob = viewModelScope.launch {
-            delay(280)
-            val issues = EmmetAndCompletion.analyzeDiagnostics(code, language)
+            delay(380)
+            val issues = withContext(Dispatchers.Default) {
+                EmmetAndCompletion.analyzeDiagnostics(code, language)
+            }
             _uiState.update { it.copy(diagnostics = issues) }
         }
     }

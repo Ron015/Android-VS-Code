@@ -400,7 +400,27 @@ final class TermuxInstaller {
             Logger.logWarn(LOG_TAG, "Failed writing 99-ronide.conf: " + e.getMessage());
         }
 
-        // Write profile.d script so login/subshells inherit relocated TERMINFO and TLS paths
+        // Pre-install x11-repo and tur-repo APT sources
+        try {
+            File sourcesD = new File(prefixDir, "etc/apt/sources.list.d");
+            sourcesD.mkdirs();
+            File x11List = new File(sourcesD, "x11.list");
+            if (!x11List.exists()) {
+                try (FileOutputStream fos = new FileOutputStream(x11List)) {
+                    fos.write("# Pre-installed by RonIDE\ndeb https://packages-cf.termux.dev/apt/termux-x11 x11 main\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            File turList = new File(sourcesD, "tur.list");
+            if (!turList.exists()) {
+                try (FileOutputStream fos = new FileOutputStream(turList)) {
+                    fos.write("# Pre-installed by RonIDE\ndeb https://tur.kcubeterm.com tur-packages tur tur-on-device tur-nightly\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed writing pre-installed repo lists: " + e.getMessage());
+        }
+
+        // Write profile.d script so login/subshells inherit relocated TERMINFO, TLS, and DISPLAY paths
         try {
             File profileD = new File(prefixDir, "etc/profile.d");
             profileD.mkdirs();
@@ -416,7 +436,11 @@ final class TermuxInstaller {
                 "export GIT_SSL_CAINFO=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
                 "export INPUTRC=\"" + newPrefixPath + "/etc/inputrc\"\n" +
                 "export APT_CONFIG=\"" + newPrefixPath + "/etc/apt/apt.conf.d/99-ronide.conf\"\n" +
-                "export DPKG_ADMINDIR=\"" + newPrefixPath + "/var/lib/dpkg\"\n";
+                "export DPKG_ADMINDIR=\"" + newPrefixPath + "/var/lib/dpkg\"\n" +
+                "export DISPLAY=\"${DISPLAY:-127.0.0.1:0}\"\n" +
+                "export GDK_BACKEND=\"x11\"\n" +
+                "export QT_QPA_PLATFORM=\"xcb\"\n" +
+                "export SDL_VIDEODRIVER=\"x11\"\n";
             try (FileOutputStream fos = new FileOutputStream(envScript)) {
                 fos.write(scriptContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }

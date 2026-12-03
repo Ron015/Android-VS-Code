@@ -2,12 +2,16 @@ package com.example.ui.viewmodel
 
 import android.content.Context
 import com.example.data.model.CodeLanguage
+import com.example.data.model.WorkspaceOverlay
 import com.example.data.repository.ProjectFileRepository
 import com.example.data.terminal.MultiLanguageRunner
 import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
+import com.example.data.terminal.TermuxRepoCatalogService
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.data.terminal.TermuxSessionManager
+import com.termux.x11.TermuxX11Manager
+import com.termux.x11.X11ProtocolTypes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -44,6 +48,43 @@ class TerminalController(
 
     private val codeRunner = MultiLanguageRunner()
 
+    private val x11HostListener = object : TermuxX11Manager.HostListener {
+        override fun onDisplaysUpdated(
+            displays: List<X11ProtocolTypes.DisplaySnapshot>,
+            activeDisplayNumber: Int
+        ) {
+            val hasGui = displays.any { it.mappedWindows > 0 }
+            uiState.update { s ->
+                val updatedOverlay = when (val cur = s.overlay) {
+                    is WorkspaceOverlay.X11Display ->
+                        if (displays.any { it.displayNumber == cur.displayNumber }) cur
+                        else WorkspaceOverlay.X11Display(activeDisplayNumber)
+                    else -> cur
+                }
+                s.copy(
+                    overlay = updatedOverlay,
+                    terminal = s.terminal.copy(
+                        x11Displays = displays,
+                        activeX11DisplayNumber = activeDisplayNumber,
+                        hasActiveX11Gui = hasGui
+                    )
+                )
+            }
+        }
+
+        override fun onGuiDisplayNeeded(displayNumber: Int) {
+            uiState.update { s ->
+                s.copy(
+                    overlay = WorkspaceOverlay.X11Display(displayNumber),
+                    terminal = s.terminal.copy(
+                        activeX11DisplayNumber = displayNumber,
+                        hasActiveX11Gui = true
+                    )
+                )
+            }
+        }
+    }
+
     init {
         scope.launch {
             launch {
@@ -71,14 +112,76 @@ class TerminalController(
                     uiState.update { it.copy(terminal = it.terminal.copy(fontSizeSp = sp)) }
                 }
             }
+            launch(Dispatchers.IO) {
+                sessionManager.prewarmShellProbe()
+                val x11 = TermuxX11Manager.getInstance()
+                x11.addHostListener(x11HostListener)
+                x11.ensurePreSetupReady()
+            }
             refreshInstalledRuntimes()
+        }
+    }
+
+    private var hasSyncedRepoOnce = false
+
+    fun ensureRepoCatalogLoaded() {
+        if (!hasSyncedRepoOnce && !uiState.value.terminal.isLoadingRepoCatalog) {
+            syncTermuxRepoCatalog(forceRefresh = false)
+        }
+    }
+
+    fun syncTermuxRepoCatalog(forceRefresh: Boolean = false) {
+        if (uiState.value.terminal.isLoadingRepoCatalog) return
+        scope.launch {
+            uiState.update { s ->
+                s.copy(
+                    terminal = s.terminal.copy(
+                        isLoadingRepoCatalog = true,
+                        repoErrorMessage = null
+                    )
+                )
+            }
+            val result = TermuxRepoCatalogService.loadCatalog(appContext, forceRefresh = forceRefresh)
+            hasSyncedRepoOnce = true
+            val detected = withContext(Dispatchers.IO) {
+                TermuxRuntimeRegistry.detectInstalledIds(
+                    appFilesDir = appContext.filesDir,
+                    packages = result.packages,
+                    installedDpkgNames = result.installedDpkgNames
+                )
+            }
+            uiState.update { s ->
+                s.copy(
+                    terminal = s.terminal.copy(
+                        repoPackages = result.packages,
+                        isLoadingRepoCatalog = false,
+                        repoSourceLabel = result.sourceLabel,
+                        repoErrorMessage = result.errorMessage,
+                        installedPackageIds = detected,
+                        installingPackageIds = s.terminal.installingPackageIds - detected
+                    )
+                )
+            }
+            if (forceRefresh) {
+                if (result.fromNetwork) {
+                    onToast("Synced ${result.totalRepoCount} Termux packages (${result.arch})")
+                } else if (result.errorMessage != null) {
+                    onToast("Offline: using ${result.sourceLabel}")
+                }
+            }
         }
     }
 
     fun refreshInstalledRuntimes() {
         scope.launch {
+            val currentPackages = uiState.value.terminal.repoPackages
             val detected = withContext(Dispatchers.IO) {
-                TermuxRuntimeRegistry.detectInstalledIds(appContext.filesDir)
+                val dpkgInstalled = TermuxRepoCatalogService.readInstalledDpkgPackages()
+                TermuxRuntimeRegistry.detectInstalledIds(
+                    appFilesDir = appContext.filesDir,
+                    packages = currentPackages,
+                    installedDpkgNames = dpkgInstalled
+                )
             }
             uiState.update { s ->
                 s.copy(
@@ -165,7 +268,8 @@ class TerminalController(
             }
 
             val isInstalled = withContext(Dispatchers.IO) {
-                TermuxRuntimeRegistry.isPackageInstalled(pkg, appContext.filesDir)
+                val dpkgInstalled = TermuxRepoCatalogService.readInstalledDpkgPackages()
+                TermuxRuntimeRegistry.isPackageInstalled(pkg, appContext.filesDir, dpkgInstalled)
             }
 
             if (isInstalled) {
@@ -379,7 +483,76 @@ class TerminalController(
         }
     }
 
+    fun openX11Display(displayNumber: Int? = null) {
+        scope.launch(Dispatchers.IO) {
+            val mgr = TermuxX11Manager.getInstance()
+            mgr.ensurePreSetupReady()
+            val target = displayNumber ?: mgr.activeDisplayNumber
+            mgr.createOrGetDisplay(target, 1280, 720)
+            mgr.selectDisplay(target)
+            uiState.update { s ->
+                s.copy(
+                    overlay = WorkspaceOverlay.X11Display(target),
+                    terminal = s.terminal.copy(activeX11DisplayNumber = target)
+                )
+            }
+        }
+    }
+
+    fun createNewX11Display() {
+        scope.launch(Dispatchers.IO) {
+            val mgr = TermuxX11Manager.getInstance()
+            mgr.ensurePreSetupReady()
+            val created = mgr.createNextDisplay()
+            uiState.update { s ->
+                s.copy(
+                    overlay = WorkspaceOverlay.X11Display(created.displayNumber),
+                    terminal = s.terminal.copy(activeX11DisplayNumber = created.displayNumber)
+                )
+            }
+            onToast("Started X11 Display :${created.displayNumber} (DISPLAY=127.0.0.1:${created.displayNumber})")
+        }
+    }
+
+    fun selectX11Display(displayNumber: Int) {
+        scope.launch(Dispatchers.IO) {
+            TermuxX11Manager.getInstance().selectDisplay(displayNumber)
+            uiState.update { s ->
+                s.copy(
+                    overlay = if (s.overlay is WorkspaceOverlay.X11Display) {
+                        WorkspaceOverlay.X11Display(displayNumber)
+                    } else s.overlay,
+                    terminal = s.terminal.copy(activeX11DisplayNumber = displayNumber)
+                )
+            }
+        }
+    }
+
+    fun closeX11Display(displayNumber: Int) {
+        scope.launch(Dispatchers.IO) {
+            TermuxX11Manager.getInstance().stopDisplay(displayNumber)
+            onToast("Closed X11 Display :$displayNumber")
+        }
+    }
+
+    fun resizeX11Display(displayNumber: Int, width: Int, height: Int) {
+        scope.launch(Dispatchers.IO) {
+            TermuxX11Manager.getInstance().resizeDisplay(displayNumber, width, height)
+        }
+    }
+
+    fun runCommandOnX11Display(displayNumber: Int, command: String, projectId: String) {
+        val projectDir = fileRepo.getProjectDir(projectId)
+        ensureDefaultSession(projectId)
+        val wrapped = "export DISPLAY=127.0.0.1:$displayNumber && ($command) &"
+        sessionManager.runCommandInActiveSession(wrapped, projectDir)
+        onToast("Launched on DISPLAY=127.0.0.1:$displayNumber")
+    }
+
     fun onCleared() {
+        val x11 = TermuxX11Manager.getInstance()
+        x11.removeHostListener(x11HostListener)
+        x11.shutdownAll()
         sessionManager.destroyAll()
     }
 }

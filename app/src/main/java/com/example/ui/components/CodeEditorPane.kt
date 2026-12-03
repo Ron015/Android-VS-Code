@@ -246,13 +246,59 @@ fun CodeEditorPane(
 
     val text = activeTab.content.text
     val cursor = activeTab.content.selection.start.coerceIn(0, text.length)
-    val lineCount = remember(text) { text.count { it == '\n' } + 1 }
+    val lineCount = remember(text) {
+        var count = 1
+        for (i in 0 until text.length) {
+            if (text[i] == '\n') count++
+        }
+        count
+    }
     val currentLine = remember(text, cursor) {
-        text.substring(0, cursor).count { it == '\n' } + 1
+        var count = 1
+        for (i in 0 until cursor) {
+            if (text[i] == '\n') count++
+        }
+        count
     }
     val currentCol = remember(text, cursor) {
         val lastNl = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0))
         cursor - lastNl
+    }
+
+    val lineNumbersBaseText = remember(lineCount) {
+        val sb = StringBuilder(lineCount * 5)
+        for (i in 1..lineCount) {
+            if (i > 1) sb.append('\n')
+            sb.append(i)
+        }
+        sb.toString()
+    }
+    val lineNumbersAnnotated = remember(lineNumbersBaseText, currentLine, settings.highlightActiveLine, palette.accent) {
+        val builder = androidx.compose.ui.text.AnnotatedString.Builder(lineNumbersBaseText)
+        if (settings.highlightActiveLine && currentLine in 1..lineCount) {
+            // Locate exact span of currentLine inside lineNumbersBaseText in O(line) without allocations
+            var lineIdx = 1
+            var start = 0
+            val len = lineNumbersBaseText.length
+            while (lineIdx < currentLine && start < len) {
+                val nl = lineNumbersBaseText.indexOf('\n', start)
+                if (nl < 0) break
+                start = nl + 1
+                lineIdx++
+            }
+            if (lineIdx == currentLine && start < len) {
+                val end = lineNumbersBaseText.indexOf('\n', start).let { if (it < 0) len else it }
+                builder.addStyle(
+                    androidx.compose.ui.text.SpanStyle(
+                        color = palette.accent,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start,
+                    end
+                )
+            }
+        }
+        builder.toAnnotatedString()
     }
 
     val transformation = remember(activeTab.language, palette, findQuery, findCaseSensitive, showFindReplace) {
@@ -337,26 +383,23 @@ fun CodeEditorPane(
                     .verticalScroll(verticalScroll)
             ) {
                 if (settings.showLineNumbers) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .background(palette.gutterBg)
                             .padding(horizontal = 8.dp, vertical = 10.dp)
                             .widthIn(min = 34.dp),
-                        horizontalAlignment = Alignment.End
+                        contentAlignment = Alignment.TopEnd
                     ) {
-                        for (lineNum in 1..lineCount) {
-                            val isCurrent = lineNum == currentLine && settings.highlightActiveLine
-                            Text(
-                                text = lineNum.toString(),
-                                style = TextStyle(
-                                    fontFamily = codeFontFamily,
-                                    fontSize = fontSize,
-                                    lineHeight = lineHeight,
-                                    color = if (isCurrent) palette.accent else palette.gutterText,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                                )
+                        Text(
+                            text = lineNumbersAnnotated,
+                            style = TextStyle(
+                                fontFamily = codeFontFamily,
+                                fontSize = fontSize,
+                                lineHeight = lineHeight,
+                                color = palette.gutterText,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End
                             )
-                        }
+                        )
                     }
                     VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
                 }

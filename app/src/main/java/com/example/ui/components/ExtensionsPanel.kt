@@ -3,10 +3,10 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,20 +17,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,13 +40,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -60,20 +66,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.terminal.MultiLanguageRunner
 import com.example.data.terminal.RunnerRuntimeSpec
+import com.example.data.terminal.TermuxAptRepo
+import com.example.data.terminal.TermuxCatalogTab
 import com.example.data.terminal.TermuxExtensionPkg
-import com.example.data.terminal.TermuxPkgCategory
-import com.example.data.terminal.TermuxRuntimeRegistry
+import com.example.data.terminal.TermuxRepoCatalogService
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.viewmodel.MissingRuntimePrompt
 
+private const val PAGE_STEP = 100
+
 /**
- * VS Code / Termux style Languages & Extensions panel inside the RonIDE workspace drawer.
- * Installs & manages language runtimes and Linux tools directly in the active Termux PTY via `pkg` / `apt`.
+ * Live Termux APT Package Manager panel inside the RonIDE workspace drawer.
+ * Automatically fetches official Termux repository packages (`Packages.gz`) and organizes them into
+ * three tabs: Languages, Extensions, and Libs, with direct `pkg` / `apt` install & remove actions.
  */
 @Composable
 fun ExtensionsPanel(
+    packages: List<TermuxExtensionPkg>,
     installedIds: Set<String>,
     installingIds: Set<String>,
+    isLoadingRepo: Boolean,
+    repoSourceLabel: String,
+    repoErrorMessage: String?,
     onInstallPackage: (TermuxExtensionPkg) -> Unit,
     onUninstallPackage: (TermuxExtensionPkg) -> Unit,
     onInstallCustomPackage: (String) -> Unit,
@@ -85,22 +99,56 @@ fun ExtensionsPanel(
 ) {
     val palette = LocalSyntaxPalette.current
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(TermuxPkgCategory.ALL) }
+    var selectedTab by remember { mutableStateOf(TermuxCatalogTab.LANGUAGES) }
+    var selectedRepo by remember { mutableStateOf<TermuxAptRepo?>(null) } // null = All repos
+    var installedOnly by remember { mutableStateOf(false) }
     var customPkgInput by remember { mutableStateOf("") }
+    var visibleLimit by remember { mutableIntStateOf(PAGE_STEP) }
 
-    val filtered = remember(searchQuery, selectedCategory, installedIds) {
-        TermuxRuntimeRegistry.catalog.filter { pkg ->
-            val catOk = when (selectedCategory) {
-                TermuxPkgCategory.ALL -> true
-                TermuxPkgCategory.INSTALLED -> pkg.id in installedIds
-                else -> pkg.category == selectedCategory
+    LaunchedEffect(selectedTab, selectedRepo, searchQuery, installedOnly) {
+        visibleLimit = PAGE_STEP
+    }
+
+    // Single O(N) pass to count packages per tab (respecting selected repo) and per repo
+    val counts = remember(packages, selectedRepo) {
+        var langs = 0
+        var exts = 0
+        var libs = 0
+        var mainCnt = 0
+        var x11Cnt = 0
+        var turCnt = 0
+        for (pkg in packages) {
+            when (pkg.repo) {
+                TermuxAptRepo.MAIN -> mainCnt++
+                TermuxAptRepo.X11 -> x11Cnt++
+                TermuxAptRepo.TUR -> turCnt++
             }
-            val queryOk = searchQuery.isBlank() ||
-                pkg.displayName.contains(searchQuery, ignoreCase = true) ||
-                pkg.pkgName.contains(searchQuery, ignoreCase = true) ||
-                pkg.description.contains(searchQuery, ignoreCase = true)
-            catOk && queryOk
+            if (selectedRepo == null || pkg.repo == selectedRepo) {
+                when (pkg.tab) {
+                    TermuxCatalogTab.LANGUAGES -> langs++
+                    TermuxCatalogTab.EXTENSIONS -> exts++
+                    TermuxCatalogTab.LIBS -> libs++
+                }
+            }
         }
+        intArrayOf(langs, exts, libs, mainCnt, x11Cnt, turCnt)
+    }
+
+    val filtered = remember(packages, selectedTab, selectedRepo, installedOnly, searchQuery, installedIds) {
+        val query = searchQuery.trim()
+        packages.filter { pkg ->
+            if (pkg.tab != selectedTab) return@filter false
+            if (selectedRepo != null && pkg.repo != selectedRepo) return@filter false
+            if (installedOnly && pkg.id !in installedIds) return@filter false
+            if (query.isEmpty()) return@filter true
+            pkg.displayName.contains(query, ignoreCase = true) ||
+                pkg.pkgName.contains(query, ignoreCase = true) ||
+                pkg.description.contains(query, ignoreCase = true)
+        }
+    }
+
+    val displayed = remember(filtered, visibleLimit) {
+        if (filtered.size <= visibleLimit) filtered else filtered.subList(0, visibleLimit)
     }
 
     Column(
@@ -119,32 +167,146 @@ fun ExtensionsPanel(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "EXTENSIONS & LANGUAGES",
+                    text = "TERMUX PACKAGES",
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${installedIds.size} installed in Termux • pkg / apt",
+                    text = "${packages.size} pkgs • ${installedIds.size} installed",
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.gutterText
+                    color = palette.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = repoSourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.gutterText,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             IconButton(
                 onClick = onRunPkgUpdate,
                 modifier = Modifier.size(34.dp).testTag("ext_pkg_update_btn")
             ) {
-                Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = "Run pkg update", tint = palette.accent, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.SystemUpdateAlt,
+                    contentDescription = "Run pkg update",
+                    tint = palette.accent,
+                    modifier = Modifier.size(18.dp)
+                )
             }
             IconButton(
                 onClick = onRefreshInstalled,
                 modifier = Modifier.size(34.dp).testTag("ext_refresh_btn")
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh installed runtimes", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "Sync Termux APT package list",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 
-        // Search Box
+        if (isLoadingRepo) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = palette.accent,
+                trackColor = palette.borderSubtle
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // 3-Tab Segmented Bar: Languages | Extensions | Libs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.gutterBg)
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            CatalogSegmentTab(
+                tab = TermuxCatalogTab.LANGUAGES,
+                icon = Icons.Rounded.Code,
+                count = counts[0],
+                selected = selectedTab == TermuxCatalogTab.LANGUAGES,
+                onClick = { selectedTab = TermuxCatalogTab.LANGUAGES },
+                modifier = Modifier.weight(1f)
+            )
+            CatalogSegmentTab(
+                tab = TermuxCatalogTab.EXTENSIONS,
+                icon = Icons.Rounded.Extension,
+                count = counts[1],
+                selected = selectedTab == TermuxCatalogTab.EXTENSIONS,
+                onClick = { selectedTab = TermuxCatalogTab.EXTENSIONS },
+                modifier = Modifier.weight(1f)
+            )
+            CatalogSegmentTab(
+                tab = TermuxCatalogTab.LIBS,
+                icon = Icons.Rounded.Memory,
+                count = counts[2],
+                selected = selectedTab == TermuxCatalogTab.LIBS,
+                onClick = { selectedTab = TermuxCatalogTab.LIBS },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // Repo Filter Strip: All | Main | X11 | TUR (pre-installed)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            RepoFilterChip(
+                label = "All",
+                selected = selectedRepo == null,
+                accentColor = palette.accent,
+                tag = "ext_repo_all",
+                onClick = { selectedRepo = null },
+                modifier = Modifier.weight(1f)
+            )
+            RepoFilterChip(
+                label = "Main",
+                selected = selectedRepo == TermuxAptRepo.MAIN,
+                accentColor = palette.accent,
+                tag = "ext_repo_main",
+                onClick = { selectedRepo = if (selectedRepo == TermuxAptRepo.MAIN) null else TermuxAptRepo.MAIN },
+                modifier = Modifier.weight(1f)
+            )
+            RepoFilterChip(
+                label = "X11 (${counts[4]})",
+                selected = selectedRepo == TermuxAptRepo.X11,
+                accentColor = Color(0xFF38BDF8),
+                tag = "ext_repo_x11",
+                onClick = { selectedRepo = if (selectedRepo == TermuxAptRepo.X11) null else TermuxAptRepo.X11 },
+                modifier = Modifier.weight(1.25f)
+            )
+            RepoFilterChip(
+                label = "TUR (${counts[5]})",
+                selected = selectedRepo == TermuxAptRepo.TUR,
+                accentColor = Color(0xFFF59E0B),
+                tag = "ext_repo_tur",
+                onClick = { selectedRepo = if (selectedRepo == TermuxAptRepo.TUR) null else TermuxAptRepo.TUR },
+                modifier = Modifier.weight(1.25f)
+            )
+        }
+
+        Spacer(Modifier.height(7.dp))
+
+        // Search Box + Installed Filter Toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -156,43 +318,36 @@ fun ExtensionsPanel(
             CompactIdeInput(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "Search python, clang, nodejs, rust, git...",
+                placeholder = when (selectedTab) {
+                    TermuxCatalogTab.LANGUAGES -> "Search python, rust, go, clang..."
+                    TermuxCatalogTab.EXTENSIONS -> "Search git, neovim, tmux, ffmpeg..."
+                    TermuxCatalogTab.LIBS -> "Search openssl, libcurl, python-..."
+                },
                 modifier = Modifier.weight(1f).testTag("ext_search_input")
             )
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        // Category Filter Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            TermuxPkgCategory.entries.forEach { cat ->
-                val active = selectedCategory == cat
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.surfaceElevated)
-                        .border(1.dp, if (active) palette.accent else palette.borderSubtle, RoundedCornerShape(8.dp))
-                        .clickable { selectedCategory = cat }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                        .testTag("ext_cat_${cat.name.lowercase()}")
-                ) {
-                    Text(
-                        text = if (cat == TermuxPkgCategory.INSTALLED) "${cat.label} (${installedIds.size})" else cat.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (active) palette.accent else palette.textPrimary,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (installedOnly) palette.runGreen.copy(alpha = 0.22f) else palette.surfaceElevated)
+                    .border(
+                        1.dp,
+                        if (installedOnly) palette.runGreen else palette.borderSubtle,
+                        RoundedCornerShape(8.dp)
                     )
-                }
+                    .clickable { installedOnly = !installedOnly }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("ext_filter_installed")
+            ) {
+                Text(
+                    text = "Inst",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (installedOnly) palette.runGreen else palette.gutterText,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
 
         // Custom pkg install quick input
         Row(
@@ -229,15 +384,46 @@ fun ExtensionsPanel(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
         HorizontalDivider(color = palette.borderSubtle)
 
         // Package Catalog List
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(10.dp)
         ) {
+            if (!repoErrorMessage.isNullOrBlank()) {
+                item(key = "repo_error_banner") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onRefreshInstalled)
+                            .padding(9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Repo sync offline ($repoErrorMessage). Tap to retry.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             if (installingIds.isNotEmpty()) {
                 item(key = "installing_banner") {
                     Row(
@@ -267,22 +453,164 @@ fun ExtensionsPanel(
                 }
             }
 
-            items(filtered, key = { it.id }) { pkg ->
-                val isInstalled = pkg.id in installedIds
-                val isInstalling = pkg.id in installingIds
-                val starterSpec = pkg.language?.let { MultiLanguageRunner.specFor(it) }
+            if (displayed.isEmpty()) {
+                item(key = "empty_state") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (selectedTab) {
+                                TermuxCatalogTab.LANGUAGES -> Icons.Rounded.Code
+                                TermuxCatalogTab.EXTENSIONS -> Icons.Rounded.Extension
+                                TermuxCatalogTab.LIBS -> Icons.Rounded.Memory
+                            },
+                            contentDescription = null,
+                            tint = palette.gutterText,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = if (isLoadingRepo) {
+                                "Fetching live Termux APT packages..."
+                            } else if (installedOnly) {
+                                "No installed ${selectedTab.label.lowercase()} yet"
+                            } else {
+                                "No matching packages in ${selectedTab.label}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.gutterText
+                        )
+                    }
+                }
+            } else {
+                items(displayed, key = { it.id }) { pkg ->
+                    val isInstalled = pkg.id in installedIds
+                    val isInstalling = pkg.id in installingIds
+                    val starterSpec = pkg.language?.let { MultiLanguageRunner.specFor(it) }
 
-                ExtensionPackageCard(
-                    pkg = pkg,
-                    isInstalled = isInstalled,
-                    isInstalling = isInstalling,
-                    hasStarter = starterSpec != null,
-                    onInstall = { onInstallPackage(pkg) },
-                    onUninstall = { onUninstallPackage(pkg) },
-                    onCreateStarter = { starterSpec?.let(onCreateStarter) }
-                )
+                    ExtensionPackageCard(
+                        pkg = pkg,
+                        isInstalled = isInstalled,
+                        isInstalling = isInstalling,
+                        hasStarter = starterSpec != null,
+                        onInstall = { onInstallPackage(pkg) },
+                        onUninstall = { onUninstallPackage(pkg) },
+                        onCreateStarter = { starterSpec?.let(onCreateStarter) }
+                    )
+                }
+
+                if (filtered.size > displayed.size) {
+                    val remaining = filtered.size - displayed.size
+                    item(key = "load_more_packages") {
+                        OutlinedButton(
+                            onClick = { visibleLimit += PAGE_STEP },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ext_load_more_btn")
+                        ) {
+                            Text(
+                                text = "Load more (+${remaining.coerceAtMost(PAGE_STEP)} of $remaining remaining)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accent
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CatalogSegmentTab(
+    tab: TermuxCatalogTab,
+    icon: ImageVector,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalSyntaxPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (selected) palette.accent else Color.Transparent,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+            .testTag("ext_tab_${tab.name.lowercase()}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = tab.label,
+                tint = if (selected) palette.accent else palette.gutterText,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) palette.accent else palette.textPrimary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = count.toString(),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = if (selected) palette.accent else palette.gutterText
+        )
+    }
+}
+
+@Composable
+private fun RepoFilterChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalSyntaxPalette.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.2f) else palette.surfaceElevated)
+            .border(
+                1.dp,
+                if (selected) accentColor else palette.borderSubtle,
+                RoundedCornerShape(7.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            color = if (selected) accentColor else palette.gutterText,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -297,6 +625,10 @@ private fun ExtensionPackageCard(
     onCreateStarter: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
+    val sizeText = remember(pkg.installedSizeKb) {
+        TermuxRepoCatalogService.formatSizeKb(pkg.installedSizeKb)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -317,7 +649,12 @@ private fun ExtensionPackageCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = if (isInstalled) Icons.Rounded.CheckCircle else Icons.Rounded.Extension,
+                imageVector = when {
+                    isInstalled -> Icons.Rounded.CheckCircle
+                    pkg.tab == TermuxCatalogTab.LANGUAGES -> Icons.Rounded.Code
+                    pkg.tab == TermuxCatalogTab.LIBS -> Icons.Rounded.Memory
+                    else -> Icons.Rounded.Extension
+                },
                 contentDescription = null,
                 tint = if (isInstalled) palette.runGreen else palette.accent,
                 modifier = Modifier.size(18.dp)
@@ -331,14 +668,44 @@ private fun ExtensionPackageCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "pkg: ${pkg.pkgName}",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = palette.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = pkg.pkgName,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = palette.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (pkg.version.isNotBlank()) {
+                        Text(
+                            text = pkg.version.substringBefore('-'),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = palette.gutterText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (sizeText.isNotEmpty()) {
+                        Text(
+                            text = sizeText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = palette.gutterText,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            val repoBadgeColor = when (pkg.repo) {
+                TermuxAptRepo.X11 -> Color(0xFF38BDF8)
+                TermuxAptRepo.TUR -> Color(0xFFF59E0B)
+                TermuxAptRepo.MAIN -> palette.gutterText
             }
             Box(
                 modifier = Modifier
@@ -347,6 +714,7 @@ private fun ExtensionPackageCard(
                         when {
                             isInstalling -> palette.accent.copy(alpha = 0.2f)
                             isInstalled -> palette.runGreen.copy(alpha = 0.18f)
+                            pkg.repo != TermuxAptRepo.MAIN -> repoBadgeColor.copy(alpha = 0.16f)
                             else -> palette.gutterBg
                         }
                     )
@@ -354,15 +722,15 @@ private fun ExtensionPackageCard(
             ) {
                 Text(
                     text = when {
-                        isInstalling -> "Installing..."
+                        isInstalling -> "Installing"
                         isInstalled -> "Installed"
-                        else -> "Available"
+                        else -> pkg.repo.shortBadge
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
                         isInstalling -> palette.accent
                         isInstalled -> palette.runGreen
-                        else -> palette.gutterText
+                        else -> repoBadgeColor
                     },
                     fontWeight = FontWeight.SemiBold
                 )

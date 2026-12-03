@@ -145,6 +145,7 @@ dependencies {
   implementation(project(":terminal-view"))
   implementation(project(":termux-shared"))
   implementation(project(":termux-app"))
+  implementation(project(":termux-x11"))
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

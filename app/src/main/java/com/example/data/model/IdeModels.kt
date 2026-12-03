@@ -448,4 +448,5 @@ sealed interface WorkspaceOverlay {
     data object LocalHistory : WorkspaceOverlay
     data object GitHubHub : WorkspaceOverlay
     data object Settings : WorkspaceOverlay
+    data class X11Display(val displayNumber: Int = 0) : WorkspaceOverlay
 }

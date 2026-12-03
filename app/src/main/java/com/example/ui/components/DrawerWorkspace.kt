@@ -84,15 +84,37 @@ import com.example.data.model.GitFileChange
 import com.example.data.model.GitFileStatus
 import com.example.data.model.ProjectInfo
 import com.example.data.model.ProjectTemplate
+import com.example.data.model.GitHubAccount
+import com.example.data.model.GitRepoState
+import com.example.data.model.SearchMatch
 import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
 import com.example.ui.theme.IdeThemes
 import com.example.ui.theme.LocalSyntaxPalette
-import com.example.ui.viewmodel.IdeUiState
+import com.example.ui.viewmodel.TerminalUiState
+
+data class DrawerWorkspaceSnapshot(
+    val drawerTab: DrawerTab,
+    val activeProject: ProjectInfo?,
+    val projects: List<ProjectInfo>,
+    val fileTree: List<FileNode>,
+    val expandedFolders: Set<String>,
+    val activeTabPath: String?,
+    val gitState: GitRepoState,
+    val activeGitHubAccount: GitHubAccount?,
+    val localRevisionCount: Int,
+    val allSnippets: List<CodeSnippet>,
+    val terminal: TerminalUiState,
+    val globalSearchQuery: String,
+    val globalReplaceQuery: String,
+    val globalSearchCaseSensitive: Boolean,
+    val globalSearchRegex: Boolean,
+    val globalSearchResults: List<SearchMatch>
+)
 
 @Composable
 fun DrawerWorkspace(
-    state: IdeUiState,
+    state: DrawerWorkspaceSnapshot,
     onSelectDrawerTab: (DrawerTab) -> Unit,
     onToggleFolder: (String) -> Unit,
     onOpenFile: (String, Int?) -> Unit,
@@ -302,8 +324,8 @@ fun DrawerWorkspace(
 
                 DrawerTab.GIT -> GitPanelContent(
                     gitState = state.gitState,
-                    activeAccount = state.gitHubHub.activeAccount,
-                    localHistoryCount = state.localRevisions.size,
+                    activeAccount = state.activeGitHubAccount,
+                    localHistoryCount = state.localRevisionCount,
                     onInitRepo = onGitInit,
                     onRefresh = onGitRefresh,
                     onToggleStage = onGitToggleStage,
@@ -334,8 +356,12 @@ fun DrawerWorkspace(
                 )
 
                 DrawerTab.EXTENSIONS -> ExtensionsPanel(
+                    packages = state.terminal.repoPackages,
                     installedIds = state.terminal.installedPackageIds,
                     installingIds = state.terminal.installingPackageIds,
+                    isLoadingRepo = state.terminal.isLoadingRepoCatalog,
+                    repoSourceLabel = state.terminal.repoSourceLabel,
+                    repoErrorMessage = state.terminal.repoErrorMessage,
                     onInstallPackage = onInstallExtension,
                     onUninstallPackage = onUninstallExtension,
                     onInstallCustomPackage = onInstallCustomPackage,
@@ -761,10 +787,10 @@ private fun ProjectsPanel(
 
 @Composable
 private fun GlobalSearchPanel(
-    state: IdeUiState,
+    state: DrawerWorkspaceSnapshot,
     onSearchUpdate: (String, String?, Boolean?, Boolean?) -> Unit,
     onReplaceAll: () -> Unit,
-    onSelectMatch: (com.example.data.model.SearchMatch) -> Unit
+    onSelectMatch: (SearchMatch) -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
     Column(modifier = Modifier.fillMaxSize()) {

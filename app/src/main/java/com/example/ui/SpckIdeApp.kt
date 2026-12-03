@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.History
@@ -77,6 +78,7 @@ import com.example.ui.components.CommandPaletteDialog
 import com.example.ui.components.CommitDiffViewerScreen
 import com.example.ui.components.DiffViewerScreen
 import com.example.ui.components.DrawerWorkspace
+import com.example.ui.components.DrawerWorkspaceSnapshot
 import com.example.ui.components.FullScreenTermuxScreen
 import com.example.ui.components.GitHubHubScreen
 import com.example.ui.components.JsLabScreen
@@ -88,6 +90,7 @@ import com.example.ui.components.PatchDiffViewerScreen
 import com.example.ui.components.RevisionDiffViewerScreen
 import com.example.ui.components.SettingsScreen
 import com.example.ui.components.SimplePathDialog
+import com.example.ui.components.TermuxX11DisplayScreen
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.theme.SpckStudioTheme
 import com.example.ui.viewmodel.IdeViewModel
@@ -281,13 +284,66 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 )
             }
 
+            is WorkspaceOverlay.X11Display -> {
+                TermuxX11DisplayScreen(
+                    displays = state.terminal.x11Displays,
+                    activeDisplayNumber = overlay.displayNumber,
+                    onSelectDisplay = viewModel::selectX11Display,
+                    onCreateNewDisplay = viewModel::createNewX11Display,
+                    onCloseDisplay = viewModel::closeX11Display,
+                    onResizeDisplay = viewModel::resizeX11Display,
+                    onLaunchGuiCommand = viewModel::runCommandOnX11Display,
+                    onOpenTerminal = { viewModel.openTerminal(initialTab = 0) },
+                    onOpenExtensions = openExtensionsDrawer,
+                    onBack = viewModel::closeOverlay
+                )
+            }
+
             WorkspaceOverlay.None -> {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val usePermanentSidebar = maxWidth >= 840.dp || (state.settings.tabletSplitMode && maxWidth >= 600.dp)
 
+                    val drawerSnapshot = remember(
+                        state.drawerTab,
+                        state.activeProject,
+                        state.projects,
+                        state.fileTree,
+                        state.expandedFolders,
+                        state.activeTabPath,
+                        state.gitState,
+                        state.gitHubHub.activeAccount,
+                        state.localRevisions.size,
+                        state.customSnippets,
+                        state.terminal,
+                        state.globalSearchQuery,
+                        state.globalReplaceQuery,
+                        state.globalSearchCaseSensitive,
+                        state.globalSearchRegex,
+                        state.globalSearchResults
+                    ) {
+                        DrawerWorkspaceSnapshot(
+                            drawerTab = state.drawerTab,
+                            activeProject = state.activeProject,
+                            projects = state.projects,
+                            fileTree = state.fileTree,
+                            expandedFolders = state.expandedFolders,
+                            activeTabPath = state.activeTabPath,
+                            gitState = state.gitState,
+                            activeGitHubAccount = state.gitHubHub.activeAccount,
+                            localRevisionCount = state.localRevisions.size,
+                            allSnippets = state.allSnippets,
+                            terminal = state.terminal,
+                            globalSearchQuery = state.globalSearchQuery,
+                            globalReplaceQuery = state.globalReplaceQuery,
+                            globalSearchCaseSensitive = state.globalSearchCaseSensitive,
+                            globalSearchRegex = state.globalSearchRegex,
+                            globalSearchResults = state.globalSearchResults
+                        )
+                    }
+
                     val drawerBody: @Composable (Modifier) -> Unit = { mod ->
                         DrawerWorkspace(
-                            state = state,
+                            state = drawerSnapshot,
                             onSelectDrawerTab = viewModel::selectDrawerTab,
                             onToggleFolder = viewModel::toggleFolderExpanded,
                             onOpenFile = { path, line ->
@@ -412,12 +468,16 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     canUndo = state.activeTab?.undoStack?.isNotEmpty() == true,
                                     canRedo = state.activeTab?.redoStack?.isNotEmpty() == true,
                                     isBottomTerminalOpen = state.terminal.isBottomPanelOpen,
+                                    showX11Pill = state.terminal.shouldShowX11Indicator,
+                                    activeX11DisplayNumber = state.terminal.activeX11DisplayNumber,
+                                    x11WindowCount = state.terminal.x11Displays.sumOf { it.mappedWindows },
                                     showMenuIcon = !usePermanentSidebar,
                                     onMenuClick = { scope.launch { drawerState.open() } },
                                     onSmartRun = { viewModel.smartRunActiveFile() },
                                     onRunPreview = { viewModel.launchPreview() },
                                     onToggleBottomTerminal = { viewModel.toggleBottomTerminal() },
                                     onOpenFullTerminal = { viewModel.openTerminal(initialTab = 0) },
+                                    onOpenX11Display = { viewModel.openX11Display() },
                                     onOpenExtensions = {
                                         viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
                                         if (!usePermanentSidebar) scope.launch { drawerState.open() }
@@ -626,12 +686,16 @@ private fun IdeTopToolbar(
     canUndo: Boolean,
     canRedo: Boolean,
     isBottomTerminalOpen: Boolean,
+    showX11Pill: Boolean,
+    activeX11DisplayNumber: Int,
+    x11WindowCount: Int,
     showMenuIcon: Boolean,
     onMenuClick: () -> Unit,
     onSmartRun: () -> Unit,
     onRunPreview: () -> Unit,
     onToggleBottomTerminal: () -> Unit,
     onOpenFullTerminal: () -> Unit,
+    onOpenX11Display: () -> Unit,
     onOpenExtensions: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -740,6 +804,37 @@ private fun IdeTopToolbar(
                 Icon(Icons.Rounded.Search, contentDescription = "Command Palette", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
             }
 
+            if (showX11Pill) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = palette.accent.copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenX11Display)
+                        .testTag("toolbar_x11_display_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DesktopWindows,
+                            contentDescription = "Open X11 GUI Display",
+                            tint = palette.accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (x11WindowCount > 0) "X11 :$activeX11DisplayNumber ($x11WindowCount)" else "X11 :$activeX11DisplayNumber",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             // Signature Green Smart Run Pill (Web Preview / Termux Shell / Multi-Language Runner)
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -782,6 +877,11 @@ private fun IdeTopToolbar(
                         leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
                         text = { Text("Full-Screen Termux Terminal") },
                         onClick = { showOverflow = false; onOpenFullTerminal() }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.DesktopWindows, contentDescription = null) },
+                        text = { Text("Termux:X11 GUI Display (:$activeX11DisplayNumber)") },
+                        onClick = { showOverflow = false; onOpenX11Display() }
                     )
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },

@@ -18,8 +18,19 @@ data class TermuxExtensionPkg(
     val pkgName: String,
     val description: String,
     val category: TermuxPkgCategory,
+    val tab: TermuxCatalogTab = when (category) {
+        TermuxPkgCategory.LANGUAGES, TermuxPkgCategory.COMPILERS, TermuxPkgCategory.WEB_JS -> TermuxCatalogTab.LANGUAGES
+        TermuxPkgCategory.DEV_TOOLS -> TermuxCatalogTab.EXTENSIONS
+        else -> TermuxCatalogTab.EXTENSIONS
+    },
+    val repo: TermuxAptRepo = TermuxAptRepo.MAIN,
+    val version: String = "",
+    val installedSizeKb: Long = 0L,
+    val section: String = "",
+    val homepage: String = "",
+    val isFeatured: Boolean = true,
     val language: CodeLanguage? = null,
-    val binaries: List<String>,
+    val binaries: List<String> = emptyList(),
     val installCommand: String,
     val uninstallCommand: String,
     val runCommandBuilder: ((quotedFilePath: String, quotedDir: String, baseNameNoExt: String) -> String)? = null
@@ -332,6 +343,139 @@ object TermuxRuntimeRegistry {
             binaries = listOf("vim", "nano"),
             installCommand = "pkg install -y vim nano || apt install -y vim nano",
             uninstallCommand = "pkg uninstall -y vim nano || apt remove -y vim nano"
+        ),
+        // Pre-installed Repositories & Embedded Termux:X11 GUI Ecosystem
+        TermuxExtensionPkg(
+            id = "tur_repo",
+            displayName = "TUR Repository (Pre-installed)",
+            pkgName = "tur-repo",
+            description = "Termux User Repository (code-server, firefox, chromium, extra runtimes & libs)",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.TUR,
+            binaries = emptyList(),
+            installCommand = "pkg install -y tur-repo || pkg update",
+            uninstallCommand = "echo 'tur-repo is pre-installed by RonIDE'"
+        ),
+        TermuxExtensionPkg(
+            id = "x11_repo",
+            displayName = "X11 Repository (Pre-installed)",
+            pkgName = "x11-repo",
+            description = "Official Termux X11 GUI packages repository (XFCE4, Openbox, Tkinter, GTK, Qt)",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = emptyList(),
+            installCommand = "pkg install -y x11-repo || pkg update",
+            uninstallCommand = "echo 'x11-repo is pre-installed by RonIDE'"
+        ),
+        TermuxExtensionPkg(
+            id = "termux_x11_embedded",
+            displayName = "Termux:X11 Multi-Display Server",
+            pkgName = "termux-x11-nightly",
+            description = "Embedded multi-display X11 GUI server (:0, :1...) built directly into RonIDE",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("termux-x11"),
+            installCommand = "termux-x11 :0",
+            uninstallCommand = "termux-x11 --list"
+        ),
+        TermuxExtensionPkg(
+            id = "python_tkinter",
+            displayName = "Python Tkinter GUI",
+            pkgName = "python-tkinter",
+            description = "Tcl/Tk GUI library for building Python desktop apps on Termux:X11",
+            category = TermuxPkgCategory.LANGUAGES,
+            tab = TermuxCatalogTab.LIBS,
+            repo = TermuxAptRepo.X11,
+            binaries = emptyList(),
+            installCommand = "pkg install -y python-tkinter || apt install -y python-tkinter",
+            uninstallCommand = "pkg uninstall -y python-tkinter || apt remove -y python-tkinter"
+        ),
+        TermuxExtensionPkg(
+            id = "xfce4_desktop",
+            displayName = "XFCE4 Desktop (X11)",
+            pkgName = "xfce4",
+            description = "Lightweight Linux desktop environment for Termux:X11 GUI display",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("xfce4-session", "startxfce4"),
+            installCommand = "pkg install -y xfce4 || apt install -y xfce4",
+            uninstallCommand = "pkg uninstall -y xfce4 || apt remove -y xfce4"
+        ),
+        TermuxExtensionPkg(
+            id = "openbox_wm",
+            displayName = "Openbox Window Manager",
+            pkgName = "openbox",
+            description = "Fast, lightweight X11 window manager for GUI apps",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("openbox"),
+            installCommand = "pkg install -y openbox || apt install -y openbox",
+            uninstallCommand = "pkg uninstall -y openbox || apt remove -y openbox"
+        ),
+        TermuxExtensionPkg(
+            id = "xterm_gui",
+            displayName = "XTerm & X11 Apps",
+            pkgName = "xterm",
+            description = "Classic X11 terminal emulator for testing GUI displays",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("xterm"),
+            installCommand = "pkg install -y xterm || apt install -y xterm",
+            uninstallCommand = "pkg uninstall -y xterm || apt remove -y xterm"
+        ),
+        TermuxExtensionPkg(
+            id = "xorg_xclock",
+            displayName = "XClock (X11 GUI Test)",
+            pkgName = "xorg-xclock",
+            description = "Lightweight X11 analog/digital clock to verify DISPLAY=:0 GUI output",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("xclock"),
+            installCommand = "pkg install -y xorg-xclock || apt install -y xorg-xclock",
+            uninstallCommand = "pkg uninstall -y xorg-xclock || apt remove -y xorg-xclock"
+        ),
+        TermuxExtensionPkg(
+            id = "code_server_tur",
+            displayName = "VS Code Server (TUR)",
+            pkgName = "code-server",
+            description = "Run VS Code in browser or WebView from Termux User Repository",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.TUR,
+            binaries = listOf("code-server"),
+            installCommand = "pkg install -y code-server || apt install -y code-server",
+            uninstallCommand = "pkg uninstall -y code-server || apt remove -y code-server"
+        ),
+        TermuxExtensionPkg(
+            id = "firefox_tur",
+            displayName = "Firefox Browser (X11/TUR)",
+            pkgName = "firefox",
+            description = "Mozilla Firefox desktop browser for Termux:X11 GUI display",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.X11,
+            binaries = listOf("firefox"),
+            installCommand = "pkg install -y firefox || apt install -y firefox",
+            uninstallCommand = "pkg uninstall -y firefox || apt remove -y firefox"
+        ),
+        TermuxExtensionPkg(
+            id = "chromium_tur",
+            displayName = "Chromium Browser (TUR)",
+            pkgName = "chromium",
+            description = "Chromium desktop browser from Termux User Repository (TUR)",
+            category = TermuxPkgCategory.DEV_TOOLS,
+            tab = TermuxCatalogTab.EXTENSIONS,
+            repo = TermuxAptRepo.TUR,
+            binaries = listOf("chromium", "chromium-browser"),
+            installCommand = "pkg install -y chromium || apt install -y chromium",
+            uninstallCommand = "pkg uninstall -y chromium || apt remove -y chromium"
         )
     )
 
@@ -357,18 +501,46 @@ object TermuxRuntimeRegistry {
         return listOf(termuxPrefixBin, localPrefixBin, termuxHomeBin, localNpmBin).distinctBy { it.absolutePath } + systemPaths
     }
 
-    fun isPackageInstalled(pkg: TermuxExtensionPkg, appFilesDir: File): Boolean {
+    fun isPackageInstalled(
+        pkg: TermuxExtensionPkg,
+        appFilesDir: File,
+        installedDpkgNames: Set<String> = emptySet()
+    ): Boolean {
+        val primaryPkg = pkg.pkgName.substringBefore(' ').trim()
+        if (primaryPkg.isNotEmpty() && primaryPkg in installedDpkgNames) {
+            return true
+        }
         val dirs = searchBinDirs(appFilesDir)
         return pkg.binaries.any { bin ->
             dirs.any { dir ->
                 val f = File(dir, bin)
-                f.exists() && f.isFile && f.canExecute()
+                f.exists() && f.isFile && (f.canExecute() || dir.absolutePath.startsWith(appFilesDir.absolutePath))
             }
         }
     }
 
-    fun detectInstalledIds(appFilesDir: File): Set<String> {
-        return catalog.filter { isPackageInstalled(it, appFilesDir) }.map { it.id }.toSet()
+    fun detectInstalledIds(
+        appFilesDir: File,
+        packages: List<TermuxExtensionPkg> = catalog,
+        installedDpkgNames: Set<String> = TermuxRepoCatalogService.readInstalledDpkgPackages()
+    ): Set<String> {
+        val dirs = searchBinDirs(appFilesDir)
+        val existingBins = HashSet<String>(256)
+        dirs.forEach { dir ->
+            if (dir.isDirectory) {
+                dir.list()?.forEach { existingBins.add(it) }
+            }
+        }
+        val installedIds = HashSet<String>(installedDpkgNames.size + 32)
+        packages.forEach { pkg ->
+            val primaryPkg = pkg.pkgName.substringBefore(' ').trim()
+            val byDpkg = primaryPkg.isNotEmpty() && primaryPkg in installedDpkgNames
+            val byBin = pkg.binaries.any { it in existingBins }
+            if (byDpkg || byBin) {
+                installedIds.add(pkg.id)
+            }
+        }
+        return installedIds
     }
 
     fun buildRunCommand(pkg: TermuxExtensionPkg, file: File): String? {

@@ -30,6 +30,13 @@ class ProjectFileRepository(private val context: Context) {
         const val GIT_DIR = ".spck_git"
         const val HISTORY_DIR = ".spck_history"
         private val IGNORED_NAMES = setOf(META_FILE, GIT_DIR, HISTORY_DIR, ".git", "__MACOSX")
+        private val HEAVY_SKIP_DIRS = setOf(
+            "node_modules", ".gradle", "build", "dist", ".next", ".nuxt",
+            "__pycache__", ".venv", "venv", "target", ".idea", ".cache", "Pods"
+        )
+        private const val MAX_TREE_NODES = 2500
+        private const val MAX_TREE_DEPTH = 10
+        private const val MAX_COUNT_FILES = 5000
     }
 
     suspend fun ensureDefaultProject(): ProjectInfo = withContext(Dispatchers.IO) {
@@ -105,44 +112,60 @@ class ProjectFileRepository(private val context: Context) {
     ): List<FileNode> = withContext(Dispatchers.IO) {
         val root = File(projectsRoot, projectId)
         if (!root.exists()) return@withContext emptyList()
-        buildNodesRecursive(root, root, 0, gitStatusMap)
+        val counter = intArrayOf(0)
+        buildNodesRecursive(root, root, 0, gitStatusMap, counter)
     }
 
     private fun buildNodesRecursive(
         root: File,
         current: File,
         depth: Int,
-        gitStatusMap: Map<String, GitFileStatus>
+        gitStatusMap: Map<String, GitFileStatus>,
+        counter: IntArray
     ): List<FileNode> {
+        if (depth > MAX_TREE_DEPTH || counter[0] >= MAX_TREE_NODES) return emptyList()
         val children = current.listFiles()
             ?.filter { it.name !in IGNORED_NAMES }
             ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
             ?: return emptyList()
 
-        return children.map { file ->
+        val result = ArrayList<FileNode>(children.size.coerceAtMost(256))
+        for (file in children) {
+            if (counter[0] >= MAX_TREE_NODES) break
+            counter[0]++
             val relPath = file.relativeTo(root).path.replace(File.separatorChar, '/')
             if (file.isDirectory) {
-                FileNode(
-                    name = file.name,
-                    relativePath = relPath,
-                    absolutePath = file.absolutePath,
-                    isDirectory = true,
-                    depth = depth,
-                    children = buildNodesRecursive(root, file, depth + 1, gitStatusMap)
+                val subChildren = if (file.name in HEAVY_SKIP_DIRS) {
+                    emptyList()
+                } else {
+                    buildNodesRecursive(root, file, depth + 1, gitStatusMap, counter)
+                }
+                result.add(
+                    FileNode(
+                        name = file.name,
+                        relativePath = relPath,
+                        absolutePath = file.absolutePath,
+                        isDirectory = true,
+                        depth = depth,
+                        children = subChildren
+                    )
                 )
             } else {
-                FileNode(
-                    name = file.name,
-                    relativePath = relPath,
-                    absolutePath = file.absolutePath,
-                    isDirectory = false,
-                    depth = depth,
-                    language = CodeLanguage.fromFileName(file.name),
-                    sizeBytes = file.length(),
-                    gitStatus = gitStatusMap[relPath]
+                result.add(
+                    FileNode(
+                        name = file.name,
+                        relativePath = relPath,
+                        absolutePath = file.absolutePath,
+                        isDirectory = false,
+                        depth = depth,
+                        language = CodeLanguage.fromFileName(file.name),
+                        sizeBytes = file.length(),
+                        gitStatus = gitStatusMap[relPath]
+                    )
                 )
             }
         }
+        return result
     }
 
     suspend fun readFile(projectId: String, relativePath: String): String = withContext(Dispatchers.IO) {
@@ -207,15 +230,20 @@ class ProjectFileRepository(private val context: Context) {
     suspend fun listAllRelativeFiles(projectId: String): List<String> = withContext(Dispatchers.IO) {
         val root = File(projectsRoot, projectId)
         if (!root.exists()) return@withContext emptyList()
-        val result = mutableListOf<String>()
-        fun walk(dir: File) {
+        val result = ArrayList<String>(256)
+        fun walk(dir: File, depth: Int) {
+            if (depth > MAX_TREE_DEPTH || result.size >= MAX_TREE_NODES) return
             dir.listFiles()?.forEach { f ->
+                if (result.size >= MAX_TREE_NODES) return
                 if (f.name in IGNORED_NAMES) return@forEach
-                if (f.isDirectory) walk(f)
-                else result.add(f.relativeTo(root).path.replace(File.separatorChar, '/'))
+                if (f.isDirectory) {
+                    if (f.name !in HEAVY_SKIP_DIRS) walk(f, depth + 1)
+                } else {
+                    result.add(f.relativeTo(root).path.replace(File.separatorChar, '/'))
+                }
             }
         }
-        walk(root)
+        walk(root, 0)
         result.sorted()
     }
 
@@ -392,17 +420,20 @@ class ProjectFileRepository(private val context: Context) {
 
         var count = 0
         var latest = dir.lastModified()
-        fun countFiles(d: File) {
+        fun countFiles(d: File, depth: Int) {
+            if (depth > MAX_TREE_DEPTH || count >= MAX_COUNT_FILES) return
             d.listFiles()?.forEach { f ->
+                if (count >= MAX_COUNT_FILES) return
                 if (f.name in IGNORED_NAMES) return@forEach
-                if (f.isDirectory) countFiles(f)
-                else {
+                if (f.isDirectory) {
+                    if (f.name !in HEAVY_SKIP_DIRS) countFiles(f, depth + 1)
+                } else {
                     count++
                     if (f.lastModified() > latest) latest = f.lastModified()
                 }
             }
         }
-        countFiles(dir)
+        countFiles(dir, 0)
 
         return ProjectInfo(
             id = dir.name,
