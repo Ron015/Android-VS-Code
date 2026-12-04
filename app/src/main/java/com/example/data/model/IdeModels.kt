@@ -355,6 +355,7 @@ data class GitHubWorkflow(
     val htmlUrl: String
 )
 
+@Immutable
 data class GitHubWorkflowRun(
     val id: Long,
     val name: String,
@@ -366,6 +367,28 @@ data class GitHubWorkflowRun(
     val runNumber: Int,
     val createdAt: String,
     val htmlUrl: String
+)
+
+@Immutable
+data class GitHubWorkflowStep(
+    val number: Int,
+    val name: String,
+    val status: String,
+    val conclusion: String,
+    val startedAt: String,
+    val completedAt: String
+)
+
+@Immutable
+data class GitHubWorkflowJob(
+    val id: Long,
+    val name: String,
+    val status: String,
+    val conclusion: String,
+    val runnerName: String,
+    val startedAt: String,
+    val completedAt: String,
+    val steps: List<GitHubWorkflowStep> = emptyList()
 )
 
 data class GitHubIssue(
@@ -466,11 +489,19 @@ data class CodeRunResult(
 sealed interface WorkspaceOverlay {
     data object None : WorkspaceOverlay
     data class Preview(val entryRelativePath: String) : WorkspaceOverlay
-    data object JsLab : WorkspaceOverlay
     data class Terminal(val initialTab: Int = 0, val autoRunActiveFile: Boolean = false) : WorkspaceOverlay
     data class DiffViewer(val change: GitFileChange) : WorkspaceOverlay
     data class CommitDiff(val commit: GitCommit, val diffs: List<LocalCommitFileDiff>) : WorkspaceOverlay
-    data class PatchDiff(val title: String, val subtitle: String, val files: List<GitHubPatchFile>) : WorkspaceOverlay
+    data class PatchDiff(
+        val title: String,
+        val subtitle: String,
+        val files: List<GitHubPatchFile>,
+        val returnToHub: Boolean = false
+    ) : WorkspaceOverlay
+    data class WorkflowRunLogs(
+        val run: GitHubWorkflowRun,
+        val returnToHub: Boolean = false
+    ) : WorkspaceOverlay
     data class RevisionDiff(val revision: LocalFileRevision, val currentContent: String) : WorkspaceOverlay
     data object LocalHistory : WorkspaceOverlay
     data object GitHubHub : WorkspaceOverlay

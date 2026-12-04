@@ -76,7 +76,6 @@ fun CommandPaletteDialog(
     onToggleFind: () -> Unit,
     onToggleWordWrap: () -> Unit,
     onExpandEmmet: () -> Unit,
-    onOpenJsLab: () -> Unit,
     onOpenGitHubHub: () -> Unit,
     onOpenLocalHistory: () -> Unit,
     onSaveSnapshot: () -> Unit,
@@ -111,7 +110,6 @@ fun CommandPaletteDialog(
             add(PaletteCommand("emmet", "Expand Emmet Abbreviation", "Expand shorthand at cursor", Icons.Rounded.Bolt, onExpandEmmet))
             add(PaletteCommand("find", "Find & Replace in File", "Search current editor tab", Icons.Rounded.FindReplace, onToggleFind))
             add(PaletteCommand("save", "Save Active File", "Write changes to disk", Icons.Rounded.Save, onSaveFile))
-            add(PaletteCommand("jslab", "Open JavaScript Lab", "Instant JS sandbox + console", Icons.Rounded.Terminal, onOpenJsLab))
             add(PaletteCommand("ghhub", "Open GitHub Studio Hub", "Multi-accounts, Repos, PRs, Workflows, Issues", Icons.Rounded.Hub, onOpenGitHubHub))
             add(PaletteCommand("localhist", "Open Local File History", "Browse, diff & restore file snapshots", Icons.Rounded.History, onOpenLocalHistory))
             add(PaletteCommand("snapshot", "Save Manual Snapshot", "Capture active file in local history", Icons.Rounded.Save, onSaveSnapshot))

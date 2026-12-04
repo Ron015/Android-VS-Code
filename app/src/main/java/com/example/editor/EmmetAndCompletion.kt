@@ -142,6 +142,15 @@ object EmmetAndCompletion {
         return Triple(tag, attrs, count)
     }
 
+    fun extractTokenRange(text: String, cursorPos: Int): Pair<Int, String> {
+        val safeCursor = cursorPos.coerceIn(0, text.length)
+        val beforeCursor = text.substring(0, safeCursor)
+        val token = beforeCursor.takeLastWhile {
+            it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*', '@', '$', '<', '?')
+        }
+        return (safeCursor - token.length).coerceAtLeast(0) to token
+    }
+
     fun getCompletions(
         text: String,
         cursorPos: Int,
@@ -149,25 +158,42 @@ object EmmetAndCompletion {
         customSnippets: List<CodeSnippet>
     ): List<CompletionItem> {
         val safeCursor = cursorPos.coerceIn(0, text.length)
-        val beforeCursor = text.substring(0, safeCursor)
-        val token = beforeCursor.takeLastWhile {
-            it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*', '@', '$', '<', '?')
-        }
-        if (token.isEmpty()) return emptyList()
+        val (_, rawToken) = extractTokenRange(text, safeCursor)
+        if (rawToken.isEmpty()) return emptyList()
 
+        val isHtmlTagPrefix = rawToken.startsWith("<") && language in setOf(
+            CodeLanguage.HTML, CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.XML, CodeLanguage.SVG, CodeLanguage.VUE, CodeLanguage.SVELTE
+        )
+        val token = if (isHtmlTagPrefix) rawToken.removePrefix("<") else rawToken
+        if (token.isEmpty()) {
+            // User just typed '<' in markup -> offer common HTML tags immediately
+            return listOf("div", "span", "p", "a", "button", "input", "section", "header", "main", "script", "style", "ul", "li", "img")
+                .map { tag ->
+                    if (tag in VOID_HTML_TAGS) {
+                        CompletionItem(label = "<$tag />", insertText = "<$tag />", detail = "HTML tag", kind = "TAG", cursorOffsetFromEnd = 3)
+                    } else {
+                        CompletionItem(label = "<$tag>", insertText = "<$tag></$tag>", detail = "HTML tag", kind = "TAG", cursorOffsetFromEnd = tag.length + 3)
+                    }
+                }
+        }
+
+        // For member access like `items.forE`, also match suffix after last '.'
+        val memberSuffix = if ('.' in token && !token.startsWith('.')) token.substringAfterLast('.') else ""
         val results = mutableListOf<CompletionItem>()
 
         // 1. Live Emmet expansion suggestion
-        val emmetExpanded = expandEmmet(token, language)
-        if (emmetExpanded != null) {
-            results.add(
-                CompletionItem(
-                    label = "⚡ $token",
-                    insertText = emmetExpanded,
-                    detail = "Emmet Expand",
-                    kind = "EMMET"
+        if (!isHtmlTagPrefix) {
+            val emmetExpanded = expandEmmet(token, language)
+            if (emmetExpanded != null) {
+                results.add(
+                    CompletionItem(
+                        label = "⚡ $token",
+                        insertText = emmetExpanded,
+                        detail = "Emmet Expand",
+                        kind = "EMMET"
+                    )
                 )
-            )
+            }
         }
 
         // 2. Custom & built-in snippets for this language
@@ -187,13 +213,26 @@ object EmmetAndCompletion {
                 )
             }
 
-        // 3. Curated language APIs & idioms
-        val pool = LanguageCatalog.completionsFor(language)
-        pool.filter { it.label.startsWith(token, ignoreCase = true) }
-            .take(10)
-            .forEach { results.add(it) }
+        // 3. Language block templates (auto-complete full indented blocks from suggestions)
+        blockCompletionsFor(language, token).forEach { results.add(it) }
 
-        // 4. Language keywords & built-in types from LanguageCatalog spec
+        // 4. Curated language APIs & idioms (prefix match first, then contains match for >=2 chars)
+        val pool = LanguageCatalog.completionsFor(language)
+        val poolPrefixMatches = pool.filter { item ->
+            val cmp = item.label.removePrefix("<")
+            cmp.startsWith(token, ignoreCase = true) ||
+                item.label.startsWith(rawToken, ignoreCase = true) ||
+                (memberSuffix.isNotEmpty() && cmp.startsWith(memberSuffix, ignoreCase = true))
+        }
+        poolPrefixMatches.take(10).forEach { results.add(it) }
+
+        if (results.size < 8 && token.length >= 2) {
+            pool.filter { item ->
+                item !in poolPrefixMatches && item.label.contains(token, ignoreCase = true)
+            }.take(6).forEach { results.add(it) }
+        }
+
+        // 5. Language keywords & built-in types from LanguageCatalog spec
         val spec = LanguageCatalog.specFor(language)
         spec.keywords
             .filter { it.startsWith(token, ignoreCase = true) && !it.equals(token, ignoreCase = true) }
@@ -210,14 +249,16 @@ object EmmetAndCompletion {
                 results.add(CompletionItem(label = tp, insertText = tp, detail = "${language.shortBadge} built-in", kind = "TYPE"))
             }
 
-        // 5. Live document symbol harvesting (variables, functions, classes already in current file)
-        if (token.length >= 2 && text.length <= 40_000) {
-            val docSymbols = harvestDocumentIdentifiers(text, token)
+        // 6. Live document symbol harvesting (variables, functions, classes already in current file)
+        val symPrefix = memberSuffix.ifEmpty { token }
+        if (symPrefix.length >= 1 && text.length <= 40_000) {
+            val docSymbols = harvestDocumentIdentifiers(text, symPrefix)
             docSymbols.take(6).forEach { sym ->
+                val insert = if (memberSuffix.isNotEmpty()) token.substringBeforeLast('.') + "." + sym else sym
                 results.add(
                     CompletionItem(
                         label = sym,
-                        insertText = sym,
+                        insertText = insert,
                         detail = "In-file symbol",
                         kind = "SYM"
                     )
@@ -225,7 +266,54 @@ object EmmetAndCompletion {
             }
         }
 
-        return results.distinctBy { it.label }.take(14)
+        return results.distinctBy { "${it.kind}_${it.label}" }.take(16)
+    }
+
+    private fun blockCompletionsFor(language: CodeLanguage, token: String): List<CompletionItem> {
+        val candidates = when (language) {
+            CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT, CodeLanguage.JSX, CodeLanguage.TSX -> listOf(
+                CompletionItem("if (...) { }", "if () {\n  \n}", "If block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("for (...) { }", "for (let i = 0; i < len; i++) {\n  \n}", "For loop block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("function name() { }", "function name() {\n  \n}", "Function block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("try { } catch { }", "try {\n  \n} catch (err) {\n  console.error(err);\n}", "Try/Catch block", "BLK", cursorOffsetFromEnd = 38),
+                CompletionItem("while (...) { }", "while () {\n  \n}", "While loop block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("class Name { }", "class Name {\n  constructor() {\n    \n  }\n}", "Class block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("switch (...) { }", "switch () {\n  case :\n    break;\n  default:\n    break;\n}", "Switch block", "BLK", cursorOffsetFromEnd = 47)
+            )
+            CodeLanguage.PYTHON -> listOf(
+                CompletionItem("def func():", "def func():\n  pass", "Function block", "BLK", cursorOffsetFromEnd = 4),
+                CompletionItem("if cond:", "if :\n  ", "If block", "BLK", cursorOffsetFromEnd = 4),
+                CompletionItem("for item in ...:", "for item in items:\n  ", "For loop block", "BLK", cursorOffsetFromEnd = 0),
+                CompletionItem("class Name:", "class Name:\n  def __init__(self):\n    pass", "Class block", "BLK", cursorOffsetFromEnd = 4),
+                CompletionItem("try / except", "try:\n  \nexcept Exception as e:\n  print(e)", "Try/Except block", "BLK", cursorOffsetFromEnd = 33)
+            )
+            CodeLanguage.KOTLIN -> listOf(
+                CompletionItem("fun name() { }", "fun name() {\n  \n}", "Function block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("if (...) { }", "if () {\n  \n}", "If block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("when (...) { }", "when () {\n  else -> \n}", "When block", "BLK", cursorOffsetFromEnd = 13),
+                CompletionItem("for (item in ...) { }", "for (item in items) {\n  \n}", "For loop block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("class Name { }", "class Name {\n  \n}", "Class block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("try { } catch { }", "try {\n  \n} catch (e: Exception) {\n  \n}", "Try/Catch block", "BLK", cursorOffsetFromEnd = 30)
+            )
+            CodeLanguage.JAVA, CodeLanguage.CSHARP, CodeLanguage.CPP, CodeLanguage.C, CodeLanguage.DART -> listOf(
+                CompletionItem("if (...) { }", "if () {\n  \n}", "If block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("for (...) { }", "for (int i = 0; i < n; i++) {\n  \n}", "For loop block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("while (...) { }", "while () {\n  \n}", "While block", "BLK", cursorOffsetFromEnd = 6),
+                CompletionItem("class Name { }", "class Name {\n  \n}", "Class block", "BLK", cursorOffsetFromEnd = 2)
+            )
+            CodeLanguage.GO -> listOf(
+                CompletionItem("func name() { }", "func name() {\n  \n}", "Function block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("if err != nil { }", "if err != nil {\n  return err\n}", "Error check block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("for ... { }", "for i := 0; i < n; i++ {\n  \n}", "For loop block", "BLK", cursorOffsetFromEnd = 2)
+            )
+            CodeLanguage.RUST -> listOf(
+                CompletionItem("fn name() { }", "fn name() {\n  \n}", "Function block", "BLK", cursorOffsetFromEnd = 2),
+                CompletionItem("match ... { }", "match val {\n  _ => {},\n}", "Match block", "BLK", cursorOffsetFromEnd = 5),
+                CompletionItem("if ... { }", "if cond {\n  \n}", "If block", "BLK", cursorOffsetFromEnd = 2)
+            )
+            else -> emptyList()
+        }
+        return candidates.filter { it.label.startsWith(token, ignoreCase = true) }
     }
 
     private fun harvestDocumentIdentifiers(text: String, prefix: String): List<String> {

@@ -78,6 +78,7 @@ import com.example.data.model.GitHubMergeMethod
 import com.example.data.model.GitHubPullRequest
 import com.example.data.model.GitHubRemoteCommit
 import com.example.data.model.GitHubRepoItem
+import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.GitRepoState
 import com.example.data.templates.WorkflowTemplateItem
 import com.example.data.templates.WorkflowTemplates
@@ -108,6 +109,7 @@ fun GitHubHubScreen(
     onLoadRemoteCommits: (String?) -> Unit,
     onOpenRemoteCommitDiff: (GitHubRemoteCommit) -> Unit,
     onDispatchWorkflow: (Long) -> Unit,
+    onOpenWorkflowRunLogs: (GitHubWorkflowRun) -> Unit,
     onRerunWorkflow: (Long) -> Unit,
     onCancelWorkflow: (Long) -> Unit,
     onCreateWorkflowTemplate: (WorkflowTemplateItem) -> Unit,
@@ -490,6 +492,7 @@ fun GitHubHubScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(palette.surfaceElevated)
                                     .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
+                                    .clickable { onOpenWorkflowRunLogs(run) }
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -498,7 +501,7 @@ fun GitHubHubScreen(
                                         Text("#${run.runNumber} ${run.name}", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         HubTagPill(run.conclusion.ifBlank { run.status }.uppercase(), statusColor)
                                     }
-                                    Text("${run.branch} • ${run.event} • ${run.createdAt}", style = MaterialTheme.typography.labelSmall, color = palette.gutterText)
+                                    Text("${run.branch} • ${run.event} • ${run.createdAt} • Tap for logs", style = MaterialTheme.typography.labelSmall, color = palette.gutterText)
                                 }
                                 if (run.status == "in_progress" || run.status == "queued") {
                                     IconButton(onClick = { onCancelWorkflow(run.id) }) {

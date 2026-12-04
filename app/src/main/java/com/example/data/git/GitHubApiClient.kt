@@ -11,7 +11,9 @@ import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRemoteCommit
 import com.example.data.model.GitHubRepoItem
 import com.example.data.model.GitHubWorkflow
+import com.example.data.model.GitHubWorkflowJob
 import com.example.data.model.GitHubWorkflowRun
+import com.example.data.model.GitHubWorkflowStep
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -30,6 +32,12 @@ class GitHubApiClient {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(35, TimeUnit.SECONDS)
+        .build()
+
+    // Used for GitHub Actions logs redirect (302 -> signed Azure blob URL without GitHub Auth header)
+    private val noRedirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -163,11 +171,17 @@ class GitHubApiClient {
         owner: String,
         repo: String,
         branch: String,
-        token: String
+        token: String,
+        page: Int = 1,
+        perPage: Int = 50
     ): Result<List<GitHubRemoteCommit>> = withContext(Dispatchers.IO) {
         runCatching {
             val encodedBranch = URLEncoder.encode(branch, "UTF-8")
-            val res = execute("GET", "https://api.github.com/repos/$owner/$repo/commits?sha=$encodedBranch&per_page=30", token)
+            val query = buildString {
+                append("https://api.github.com/repos/$owner/$repo/commits?per_page=$perPage&page=$page")
+                if (branch.isNotBlank()) append("&sha=$encodedBranch")
+            }
+            val res = execute("GET", query, token)
             if (!res.isSuccess) error(res.errorMessage("Failed to load remote commits"))
             val arr = JSONArray(res.body)
             buildList {
@@ -176,12 +190,15 @@ class GitHubApiClient {
                     val sha = obj.optString("sha", "")
                     val commitObj = obj.optJSONObject("commit")
                     val authorObj = commitObj?.optJSONObject("author")
+                    val githubAuthor = obj.optJSONObject("author")?.optString("login", "").orEmpty()
+                    val displayAuthor = authorObj?.optString("name", "").orEmpty()
+                        .ifBlank { githubAuthor.ifBlank { "Unknown" } }
                     add(
                         GitHubRemoteCommit(
                             sha = sha,
                             shortSha = sha.take(7),
                             message = commitObj?.optString("message", "").orEmpty().lines().firstOrNull().orEmpty(),
-                            author = authorObj?.optString("name", "Unknown") ?: "Unknown",
+                            author = displayAuthor,
                             date = authorObj?.optString("date", "").orEmpty().take(16).replace("T", " "),
                             htmlUrl = obj.optString("html_url", "")
                         )
@@ -537,6 +554,113 @@ class GitHubApiClient {
         }
     }
 
+    suspend fun listWorkflowRunJobs(
+        owner: String,
+        repo: String,
+        runId: Long,
+        token: String
+    ): Result<List<GitHubWorkflowJob>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = execute("GET", "https://api.github.com/repos/$owner/$repo/actions/runs/$runId/jobs?per_page=50", token)
+            if (!res.isSuccess) error(res.errorMessage("Failed to load workflow jobs"))
+            val arr = JSONObject(res.body).optJSONArray("jobs") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val stepsArr = obj.optJSONArray("steps") ?: JSONArray()
+                    val steps = buildList {
+                        for (s in 0 until stepsArr.length()) {
+                            val st = stepsArr.getJSONObject(s)
+                            add(
+                                GitHubWorkflowStep(
+                                    number = st.optInt("number", s + 1),
+                                    name = st.optString("name", "Step ${s + 1}"),
+                                    status = st.optString("status", ""),
+                                    conclusion = st.optString("conclusion", "").let { if (it == "null") "" else it },
+                                    startedAt = st.optString("started_at", "").let { if (it == "null") "" else it.take(19).replace("T", " ") },
+                                    completedAt = st.optString("completed_at", "").let { if (it == "null") "" else it.take(19).replace("T", " ") }
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        GitHubWorkflowJob(
+                            id = obj.optLong("id"),
+                            name = obj.optString("name", "Job"),
+                            status = obj.optString("status", ""),
+                            conclusion = obj.optString("conclusion", "").let { if (it == "null") "" else it },
+                            runnerName = obj.optString("runner_name", "").let { if (it == "null") "" else it },
+                            startedAt = obj.optString("started_at", "").let { if (it == "null") "" else it.take(19).replace("T", " ") },
+                            completedAt = obj.optString("completed_at", "").let { if (it == "null") "" else it.take(19).replace("T", " ") },
+                            steps = steps
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun getWorkflowJobLogs(
+        owner: String,
+        repo: String,
+        jobId: Long,
+        token: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val logsEndpoint = "https://api.github.com/repos/$owner/$repo/actions/jobs/$jobId/logs"
+            val reqBuilder = Request.Builder()
+                .url(logsEndpoint)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "RonIDE-Android")
+                .get()
+            if (token.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+            }
+
+            val rawLogs = noRedirectClient.newCall(reqBuilder.build()).execute().use { resp ->
+                when (resp.code) {
+                    in 300..399 -> {
+                        val redirectUrl = resp.header("Location")
+                            ?: error("GitHub returned redirect without log download URL")
+                        // Do NOT forward GitHub Authorization header to signed Azure blob URL
+                        val downloadReq = Request.Builder()
+                            .url(redirectUrl)
+                            .header("User-Agent", "RonIDE-Android")
+                            .get()
+                            .build()
+                        client.newCall(downloadReq).execute().use { dlResp ->
+                            if (!dlResp.isSuccessful) {
+                                error("Failed to download job logs (HTTP ${dlResp.code})")
+                            }
+                            readBoundedLogText(dlResp.body?.string().orEmpty())
+                        }
+                    }
+                    in 200..299 -> readBoundedLogText(resp.body?.string().orEmpty())
+                    404 -> error("Logs are not available yet (job may still be queued or logs expired).")
+                    403 -> error("GitHub (403): Ensure your GitHub token has 'repo' or 'actions:read' access to view logs.")
+                    else -> {
+                        val errBody = resp.body?.string().orEmpty()
+                        val msg = runCatching { JSONObject(errBody).optString("message", "") }.getOrDefault("")
+                        error(if (msg.isNotBlank()) "GitHub (${resp.code}): $msg" else "Could not fetch job logs (HTTP ${resp.code})")
+                    }
+                }
+            }
+            stripAnsi(rawLogs).ifBlank { "No log output recorded for this job." }
+        }
+    }
+
+    private fun readBoundedLogText(raw: String): String {
+        val maxChars = 750_000
+        return if (raw.length <= maxChars) raw
+        else "... [earlier log output truncated for mobile memory] ...\n" + raw.takeLast(maxChars)
+    }
+
+    private fun stripAnsi(input: String): String {
+        if ('\u001B' !in input) return input
+        return ANSI_REGEX.replace(input, "")
+    }
+
     // GitHub Issues
     suspend fun listIssues(owner: String, repo: String, state: String, token: String): Result<List<GitHubIssue>> = withContext(Dispatchers.IO) {
         runCatching {
@@ -794,6 +918,8 @@ class GitHubApiClient {
     }
 
     companion object {
+        private val ANSI_REGEX = Regex("""\u001B\[[;?\d]*[ -/]*[@-~]""")
+
         fun parseOwnerRepo(remoteUrl: String): Pair<String, String>? {
             val cleaned = remoteUrl.trim().removeSuffix(".git").removeSuffix("/")
             val match = Regex("""github\.com[/:]([^/]+)/([^/]+)""").find(cleaned) ?: return null

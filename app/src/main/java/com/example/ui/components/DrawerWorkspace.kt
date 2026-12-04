@@ -86,12 +86,16 @@ import com.example.data.model.GitFileStatus
 import com.example.data.model.ProjectInfo
 import com.example.data.model.ProjectTemplate
 import com.example.data.model.GitHubAccount
+import com.example.data.model.GitHubRemoteCommit
+import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.GitRepoState
 import com.example.data.model.SearchMatch
+import com.example.data.templates.WorkflowTemplateItem
 import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
 import com.example.ui.theme.IdeThemes
 import com.example.ui.theme.LocalSyntaxPalette
+import com.example.ui.viewmodel.GitHubHubState
 import com.example.ui.viewmodel.TerminalUiState
 
 @Immutable
@@ -103,6 +107,7 @@ data class DrawerWorkspaceSnapshot(
     val expandedFolders: Set<String>,
     val activeTabPath: String?,
     val gitState: GitRepoState,
+    val gitHubHub: GitHubHubState,
     val activeGitHubAccount: GitHubAccount?,
     val localRevisionCount: Int,
     val allSnippets: List<CodeSnippet>,
@@ -142,16 +147,29 @@ fun DrawerWorkspace(
     onGitCommit: (String) -> Unit,
     onGitOpenDiff: (GitFileChange) -> Unit,
     onGitOpenCommitDiff: (GitCommit) -> Unit,
+    onGitOpenRemoteCommitDiff: (GitHubRemoteCommit) -> Unit,
+    onGitSelectRemoteCommitBranch: (String) -> Unit,
+    onGitLoadMoreRemoteCommits: () -> Unit,
     onGitDiscardChange: (GitFileChange) -> Unit,
     onGitCreateBranch: (String) -> Unit,
     onGitCheckoutBranch: (String) -> Unit,
     onGitMergeBranch: (String) -> Unit,
+    onGitDeleteBranch: (String) -> Unit,
+    onGitCheckoutRemoteBranch: (String) -> Unit,
     onGitSetRemote: (String) -> Unit,
+    onGitCreateGitHubRepo: (String, String, Boolean, Boolean) -> Unit,
+    onGitAddGitHubAccount: (String, String) -> Unit,
+    onGitRefreshMyRepos: () -> Unit,
     onGitPull: (Boolean) -> Unit,
     onGitPush: (String, Boolean) -> Unit,
     onGitStashSave: (String) -> Unit,
     onGitStashPop: (String) -> Unit,
     onGitStashDrop: (String) -> Unit,
+    onGitDispatchWorkflow: (Long) -> Unit,
+    onGitOpenWorkflowRunLogs: (GitHubWorkflowRun) -> Unit,
+    onGitRerunWorkflow: (Long) -> Unit,
+    onGitCancelWorkflow: (Long) -> Unit,
+    onGitCreateWorkflowTemplate: (WorkflowTemplateItem) -> Unit,
     onInsertSnippet: (CodeSnippet) -> Unit,
     onAddSnippet: (String, String, CodeLanguage, String) -> Unit,
     onDeleteSnippet: (String) -> Unit,
@@ -164,7 +182,6 @@ fun DrawerWorkspace(
     onOpenGitHubHub: () -> Unit,
     onOpenLocalHistory: () -> Unit,
     onOpenTerminal: () -> Unit,
-    onOpenJsLab: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -268,13 +285,6 @@ fun DrawerWorkspace(
                     onClick = onOpenTerminal
                 )
                 RailButton(
-                    icon = Icons.Rounded.Code,
-                    label = "JS Lab",
-                    selected = false,
-                    tag = "rail_js_lab",
-                    onClick = onOpenJsLab
-                )
-                RailButton(
                     icon = Icons.Rounded.Settings,
                     label = "Settings",
                     selected = false,
@@ -326,6 +336,8 @@ fun DrawerWorkspace(
 
                 DrawerTab.GIT -> GitPanelContent(
                     gitState = state.gitState,
+                    hubState = state.gitHubHub,
+                    activeProjectName = state.activeProject?.name ?: "ronide-project",
                     activeAccount = state.activeGitHubAccount,
                     localHistoryCount = state.localRevisionCount,
                     onInitRepo = onGitInit,
@@ -335,16 +347,29 @@ fun DrawerWorkspace(
                     onCommit = onGitCommit,
                     onOpenDiff = onGitOpenDiff,
                     onOpenCommitDiff = onGitOpenCommitDiff,
+                    onOpenRemoteCommitDiff = onGitOpenRemoteCommitDiff,
+                    onSelectRemoteCommitBranch = onGitSelectRemoteCommitBranch,
+                    onLoadMoreRemoteCommits = onGitLoadMoreRemoteCommits,
                     onDiscardChange = onGitDiscardChange,
                     onCreateBranch = onGitCreateBranch,
                     onCheckoutBranch = onGitCheckoutBranch,
                     onMergeBranch = onGitMergeBranch,
+                    onDeleteBranch = onGitDeleteBranch,
+                    onCheckoutRemoteBranch = onGitCheckoutRemoteBranch,
                     onSetRemote = onGitSetRemote,
+                    onCreateGitHubRepo = onGitCreateGitHubRepo,
+                    onAddGitHubAccount = onGitAddGitHubAccount,
+                    onRefreshMyRepos = onGitRefreshMyRepos,
                     onPullRemote = onGitPull,
                     onPushRemote = onGitPush,
                     onStashSave = onGitStashSave,
                     onStashPop = onGitStashPop,
                     onStashDrop = onGitStashDrop,
+                    onDispatchWorkflow = onGitDispatchWorkflow,
+                    onOpenWorkflowRunLogs = onGitOpenWorkflowRunLogs,
+                    onRerunWorkflow = onGitRerunWorkflow,
+                    onCancelWorkflow = onGitCancelWorkflow,
+                    onCreateWorkflowTemplate = onGitCreateWorkflowTemplate,
                     onOpenCloneDialog = { showCloneDialog = true },
                     onOpenGitHubHub = onOpenGitHubHub,
                     onOpenLocalHistory = onOpenLocalHistory

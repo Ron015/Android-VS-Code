@@ -82,7 +82,6 @@ import com.example.ui.components.DrawerWorkspace
 import com.example.ui.components.DrawerWorkspaceSnapshot
 import com.example.ui.components.FullScreenTermuxScreen
 import com.example.ui.components.GitHubHubScreen
-import com.example.ui.components.JsLabScreen
 import com.example.ui.components.LivePreviewScreen
 import com.example.ui.components.LocalHistoryScreen
 import com.example.ui.components.MissingRuntimeInstallDialog
@@ -92,6 +91,8 @@ import com.example.ui.components.RevisionDiffViewerScreen
 import com.example.ui.components.SettingsScreen
 import com.example.ui.components.SimplePathDialog
 import com.example.ui.components.TermuxX11DisplayScreen
+import com.example.ui.components.WorkflowRunLogsScreen
+import com.example.data.git.GitHubApiClient
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.theme.SpckStudioTheme
 import com.example.ui.viewmodel.IdeViewModel
@@ -149,15 +150,6 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 }
             }
 
-            is WorkspaceOverlay.JsLab -> {
-                JsLabScreen(
-                    code = state.jsLabCode,
-                    settings = state.settings,
-                    onCodeChange = viewModel::updateJsLabCode,
-                    onBack = viewModel::closeOverlay
-                )
-            }
-
             is WorkspaceOverlay.Terminal -> {
                 FullScreenTermuxScreen(
                     terminalState = state.terminal,
@@ -209,7 +201,31 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                     subtitle = overlay.subtitle,
                     files = overlay.files,
                     settings = state.settings,
-                    onBack = viewModel::openGitHubHub
+                    onBack = {
+                        if (overlay.returnToHub) viewModel.openGitHubHub() else viewModel.closeOverlay()
+                    }
+                )
+            }
+
+            is WorkspaceOverlay.WorkflowRunLogs -> {
+                val parsed = GitHubApiClient.parseOwnerRepo(state.gitState.remoteUrl)
+                val repoLabel = parsed?.let { "${it.first}/${it.second}" } ?: state.activeProject?.name ?: "Repository"
+                WorkflowRunLogsScreen(
+                    run = overlay.run,
+                    repoFullName = repoLabel,
+                    jobs = state.gitHubHub.activeRunJobs,
+                    jobLogs = state.gitHubHub.activeJobLogs,
+                    loadingJobLogIds = state.gitHubHub.loadingJobLogIds,
+                    isLoadingJobs = state.gitHubHub.isLoadingRunJobs,
+                    errorMessage = state.gitHubHub.runLogsError,
+                    settings = state.settings,
+                    onBack = {
+                        if (overlay.returnToHub) viewModel.openGitHubHub() else viewModel.closeOverlay()
+                    },
+                    onRefreshJobs = { viewModel.refreshWorkflowRunJobs(overlay.run.id) },
+                    onLoadJobLogs = viewModel::loadWorkflowJobLogs,
+                    onRerun = { viewModel.rerunWorkflow(overlay.run.id) },
+                    onCancel = { viewModel.cancelWorkflow(overlay.run.id) }
                 )
             }
 
@@ -260,8 +276,9 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                     onMergePr = viewModel::mergePullRequest,
                     onTogglePrState = viewModel::togglePullRequestState,
                     onLoadRemoteCommits = viewModel::loadRemoteCommits,
-                    onOpenRemoteCommitDiff = viewModel::openRemoteCommitDiff,
+                    onOpenRemoteCommitDiff = { commit -> viewModel.openRemoteCommitDiff(commit, returnToHub = true) },
                     onDispatchWorkflow = viewModel::dispatchWorkflow,
+                    onOpenWorkflowRunLogs = { run -> viewModel.openWorkflowRunLogs(run, returnToHub = true) },
                     onRerunWorkflow = viewModel::rerunWorkflow,
                     onCancelWorkflow = viewModel::cancelWorkflow,
                     onCreateWorkflowTemplate = viewModel::createWorkflowTemplateFile,
@@ -312,7 +329,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                         state.expandedFolders,
                         state.activeTabPath,
                         state.gitState,
-                        state.gitHubHub.activeAccount,
+                        state.gitHubHub,
                         state.localRevisions.size,
                         state.customSnippets,
                         state.terminal,
@@ -330,6 +347,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             expandedFolders = state.expandedFolders,
                             activeTabPath = state.activeTabPath,
                             gitState = state.gitState,
+                            gitHubHub = state.gitHubHub,
                             activeGitHubAccount = state.gitHubHub.activeAccount,
                             localRevisionCount = state.localRevisions.size,
                             allSnippets = state.allSnippets,
@@ -397,16 +415,38 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openLocalCommitDiff(commit)
                             },
+                            onGitOpenRemoteCommitDiff = { commit ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openRemoteCommitDiff(commit, returnToHub = false)
+                            },
+                            onGitSelectRemoteCommitBranch = { br -> viewModel.loadRemoteCommits(br) },
+                            onGitLoadMoreRemoteCommits = viewModel::loadMoreRemoteCommits,
                             onGitDiscardChange = viewModel::gitDiscardChange,
                             onGitCreateBranch = viewModel::gitCreateBranch,
                             onGitCheckoutBranch = viewModel::gitCheckoutBranch,
                             onGitMergeBranch = viewModel::gitMergeBranch,
+                            onGitDeleteBranch = viewModel::gitDeleteBranch,
+                            onGitCheckoutRemoteBranch = viewModel::gitCheckoutRemoteBranch,
                             onGitSetRemote = viewModel::gitSetRemote,
+                            onGitCreateGitHubRepo = viewModel::createGitHubRepo,
+                            onGitAddGitHubAccount = viewModel::addGitHubAccount,
+                            onGitRefreshMyRepos = viewModel::loadMyGitHubRepos,
                             onGitPull = { ff -> viewModel.gitPullRemote(ff) },
                             onGitPush = { msg, force -> viewModel.gitPushRemote(msg, force) },
                             onGitStashSave = viewModel::gitStashSave,
                             onGitStashPop = viewModel::gitStashPop,
                             onGitStashDrop = viewModel::gitStashDrop,
+                            onGitDispatchWorkflow = viewModel::dispatchWorkflow,
+                            onGitOpenWorkflowRunLogs = { run ->
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                viewModel.openWorkflowRunLogs(run, returnToHub = false)
+                            },
+                            onGitRerunWorkflow = viewModel::rerunWorkflow,
+                            onGitCancelWorkflow = viewModel::cancelWorkflow,
+                            onGitCreateWorkflowTemplate = { tpl ->
+                                viewModel.createWorkflowTemplateFile(tpl)
+                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                            },
                             onInsertSnippet = { snippet ->
                                 viewModel.insertSnippet(snippet)
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
@@ -445,10 +485,6 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onOpenTerminal = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
                                 viewModel.openTerminal(initialTab = 0)
-                            },
-                            onOpenJsLab = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
-                                viewModel.openJsLab()
                             },
                             onOpenSettings = {
                                 if (!usePermanentSidebar) scope.launch { drawerState.close() }
@@ -489,7 +525,6 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onOpenCommandPalette = { viewModel.setCommandPaletteVisible(true) },
                                     onSave = viewModel::saveActiveFile,
                                     onFormat = viewModel::formatActiveFile,
-                                    onOpenJsLab = viewModel::openJsLab,
                                     onOpenGitHubHub = viewModel::openGitHubHub,
                                     onOpenLocalHistory = viewModel::openLocalHistory,
                                     onExportZip = {
@@ -560,7 +595,6 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onCloseFindReplace = { viewModel.toggleFindReplace(false) },
                                     onOpenDrawer = { scope.launch { drawerState.open() } },
                                     onNewFile = { showQuickNewFileDialog = true },
-                                    onOpenJsLab = viewModel::openJsLab,
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -642,7 +676,6 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                 onToggleFind = { viewModel.toggleFindReplace(true) },
                 onToggleWordWrap = { viewModel.updateSettings { it.copy(wordWrap = !it.wordWrap) } },
                 onExpandEmmet = viewModel::triggerEmmetExpand,
-                onOpenJsLab = viewModel::openJsLab,
                 onOpenGitHubHub = viewModel::openGitHubHub,
                 onOpenLocalHistory = viewModel::openLocalHistory,
                 onSaveSnapshot = { viewModel.createManualSnapshot() },
@@ -722,7 +755,6 @@ private fun IdeTopToolbar(
     onOpenCommandPalette: () -> Unit,
     onSave: () -> Unit,
     onFormat: () -> Unit,
-    onOpenJsLab: () -> Unit,
     onOpenGitHubHub: () -> Unit,
     onOpenLocalHistory: () -> Unit,
     onExportZip: () -> Unit,
@@ -941,11 +973,6 @@ private fun IdeTopToolbar(
                         leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
                         text = { Text("Local File History") },
                         onClick = { showOverflow = false; onOpenLocalHistory() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                        text = { Text("JavaScript Lab") },
-                        onClick = { showOverflow = false; onOpenJsLab() }
                     )
                     DropdownMenuItem(
                         text = { Text("Export Project as ZIP") },

@@ -24,6 +24,7 @@ import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubMergeMethod
 import com.example.data.model.GitHubPullRequest
 import com.example.data.model.GitHubRemoteCommit
+import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.GitRepoState
 import com.example.data.model.LocalFileRevision
 import com.example.data.model.OpenTab
@@ -38,6 +39,7 @@ import com.example.data.terminal.MultiLanguageRunner
 import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRuntimeRegistry
+import com.example.editor.AutoBlockCompleter
 import com.example.editor.EmmetAndCompletion
 import com.example.util.DevicePerformanceProfile
 import kotlinx.coroutines.Dispatchers
@@ -80,14 +82,6 @@ data class IdeUiState(
     val showCommandPalette: Boolean = false,
     val overlay: WorkspaceOverlay = WorkspaceOverlay.None,
     val consoleLogs: List<ConsoleEntry> = emptyList(),
-    val jsLabCode: String = """// RonIDE JavaScript Lab — Instant Sandbox
-const greet = (name) => `Hello from ${'$'}{name}!`;
-console.log(greet('RonIDE'));
-
-const scores = [88, 94, 100, 79];
-const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-console.info('Average score:', avg.toFixed(1));
-""",
     val statusMessage: String? = null,
     val isBusy: Boolean = false,
     val localRevisions: List<LocalFileRevision> = emptyList(),
@@ -220,7 +214,20 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                 openTabs = emptyList(),
                 activeTabPath = null,
                 globalSearchResults = emptyList(),
-                overlay = WorkspaceOverlay.None
+                overlay = WorkspaceOverlay.None,
+                gitHubHub = it.gitHubHub.copy(
+                    remoteBranches = emptyList(),
+                    selectedCommitBranch = gitState.currentBranch,
+                    remoteCommits = emptyList(),
+                    remoteCommitsPage = 1,
+                    hasMoreRemoteCommits = false,
+                    workflows = emptyList(),
+                    workflowRuns = emptyList(),
+                    activeRunJobs = emptyList(),
+                    activeJobLogs = emptyMap(),
+                    loadingJobLogIds = emptySet(),
+                    runLogsError = null
+                )
             )
         }
 
@@ -330,42 +337,15 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val active = state.activeTab ?: return
         val oldText = active.content.text
-        var adjustedValue = newValue
-
-        // Smart auto-indent on newline & auto-close brackets/quotes
-        if (newValue.text.length == oldText.length + 1 && newValue.selection.collapsed) {
-            val pos = newValue.selection.start
-            val inserted = newValue.text.getOrNull(pos - 1)
-            if (inserted == '\n' && state.settings.autoIndent) {
-                val prevLineStart = newValue.text.lastIndexOf('\n', (pos - 2).coerceAtLeast(0)) + 1
-                val prevLine = newValue.text.substring(prevLineStart, pos - 1)
-                val baseIndent = prevLine.takeWhile { it == ' ' || it == '\t' }
-                val extraIndent = if (prevLine.trimEnd().endsWith("{") || prevLine.trimEnd().endsWith("(") || prevLine.trimEnd().endsWith("[")) {
-                    " ".repeat(state.settings.tabSize)
-                } else ""
-                val indentStr = baseIndent + extraIndent
-                if (indentStr.isNotEmpty()) {
-                    val merged = newValue.text.substring(0, pos) + indentStr + newValue.text.substring(pos)
-                    adjustedValue = TextFieldValue(merged, TextRange(pos + indentStr.length))
-                }
-            } else if (state.settings.autoCloseBrackets && inserted != null) {
-                val closer = when (inserted) {
-                    '{' -> "}"
-                    '(' -> ")"
-                    '[' -> "]"
-                    '"' -> "\""
-                    '\'' -> "'"
-                    else -> null
-                }
-                val nextChar = newValue.text.getOrNull(pos)
-                if (closer != null && (nextChar == null || nextChar.isWhitespace() || nextChar in setOf(')', '}', ']', ';', ',', '>'))) {
-                    val merged = newValue.text.substring(0, pos) + closer + newValue.text.substring(pos)
-                    adjustedValue = TextFieldValue(merged, TextRange(pos))
-                }
-            }
-        }
+        val adjustedValue = AutoBlockCompleter.processEdit(
+            oldValue = active.content,
+            newValue = newValue,
+            language = active.language,
+            settings = state.settings
+        )
 
         val textChanged = adjustedValue.text != oldText
+        val selectionChanged = adjustedValue.selection != active.content.selection
         val now = System.currentTimeMillis()
         val maxUndo = if (adjustedValue.text.length > 40_000) {
             DevicePerformanceProfile.maxUndoHistory.coerceAtMost(10)
@@ -390,25 +370,32 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             redoStack = if (textChanged) emptyList() else active.redoStack
         )
 
+        val currentToken = if (state.settings.showAutocomplete && adjustedValue.selection.collapsed) {
+            EmmetAndCompletion.extractTokenRange(adjustedValue.text, adjustedValue.selection.start).second
+        } else ""
+
         _uiState.update { s ->
             s.copy(
                 openTabs = s.openTabs.map { if (it.relativePath == active.relativePath) updatedTab else it },
-                completions = if (!textChanged || !state.settings.showAutocomplete) emptyList() else s.completions
+                completions = if (!state.settings.showAutocomplete || currentToken.isEmpty()) emptyList() else s.completions
             )
         }
 
         if (textChanged) {
             scheduleDiagnostics(adjustedValue.text, active.language)
-            if (state.settings.showAutocomplete && adjustedValue.selection.collapsed) {
+        }
+
+        if (state.settings.showAutocomplete && adjustedValue.selection.collapsed && currentToken.isNotEmpty()) {
+            if (textChanged || selectionChanged) {
                 scheduleCompletions(
                     text = adjustedValue.text,
                     cursorPos = adjustedValue.selection.start,
                     language = active.language,
                     customSnippets = state.customSnippets
                 )
-            } else {
-                completionsJob?.cancel()
             }
+        } else {
+            completionsJob?.cancel()
         }
     }
 
@@ -416,14 +403,36 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val active = _uiState.value.activeTab ?: return
         val text = active.content.text
         val cursor = active.content.selection.start.coerceIn(0, text.length)
-        val before = text.substring(0, cursor)
-        val tokenLen = before.takeLastWhile {
-            it.isLetterOrDigit() || it in setOf('-', '_', '.', '#', ':', '!', '>', '+', '*', '@', '$', '<', '?')
-        }.length
-        val replaceStart = (cursor - tokenLen).coerceAtLeast(0)
-        val updatedText = text.substring(0, replaceStart) + item.insertText + text.substring(cursor)
-        val targetCursor = (replaceStart + item.insertText.length - item.cursorOffsetFromEnd).coerceIn(0, updatedText.length)
-        replaceActiveTabValue(TextFieldValue(updatedText, TextRange(targetCursor)))
+        val (tokenStart, rawToken) = EmmetAndCompletion.extractTokenRange(text, cursor)
+
+        // Preserve current line indentation for multi-line block/snippet insertions
+        val lineStart = text.lastIndexOf('\n', (tokenStart - 1).coerceAtLeast(0)) + 1
+        val lineIndent = if (lineStart <= tokenStart) {
+            text.substring(lineStart, tokenStart).takeWhile { it == ' ' || it == '\t' }
+        } else ""
+        val indentedInsert = if ('\n' in item.insertText && lineIndent.isNotEmpty()) {
+            item.insertText.replace("\n", "\n$lineIndent")
+        } else {
+            item.insertText
+        }
+
+        // If user typed `arr.forE` and selected a method `forEach(...)`, replace only `forE` after the dot
+        val replaceStart = if ('.' in rawToken && !indentedInsert.contains('.') && !item.label.contains('.')) {
+            val dotPos = text.lastIndexOf('.', (cursor - 1).coerceAtLeast(0))
+            if (dotPos >= tokenStart) dotPos + 1 else tokenStart
+        } else {
+            tokenStart
+        }
+
+        val updatedText = text.substring(0, replaceStart) + indentedInsert + text.substring(cursor)
+        val adjustedOffset = if ('\n' in item.insertText && lineIndent.isNotEmpty() && item.cursorOffsetFromEnd > 0) {
+            val trailingLinesAfterCursor = item.insertText.takeLast(item.cursorOffsetFromEnd).count { it == '\n' }
+            item.cursorOffsetFromEnd + trailingLinesAfterCursor * lineIndent.length
+        } else {
+            item.cursorOffsetFromEnd
+        }
+        val targetCursor = (replaceStart + indentedInsert.length - adjustedOffset).coerceIn(0, updatedText.length)
+        replaceActiveTabValue(TextFieldValue(updatedText, TextRange(targetCursor), composition = null))
     }
 
     fun triggerEmmetExpand() {
@@ -437,7 +446,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             val start = cursor - token.length
             val updatedText = text.substring(0, start) + expanded + text.substring(cursor)
             val newPos = (start + expanded.length).coerceIn(0, updatedText.length)
-            replaceActiveTabValue(TextFieldValue(updatedText, TextRange(newPos)))
+            replaceActiveTabValue(TextFieldValue(updatedText, TextRange(newPos), composition = null))
             showToast("Emmet expanded '$token'")
         } else {
             // Fall back to inserting a tab indent
@@ -446,14 +455,18 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun insertSymbol(symbol: String, cursorBackOffset: Int = 0) {
-        val active = _uiState.value.activeTab ?: return
+        val state = _uiState.value
+        val active = state.activeTab ?: return
         val sel = active.content.selection
         val text = active.content.text
         val start = sel.min.coerceIn(0, text.length)
         val end = sel.max.coerceIn(0, text.length)
         val nextText = text.substring(0, start) + symbol + text.substring(end)
         val nextCursor = (start + symbol.length - cursorBackOffset).coerceIn(0, nextText.length)
-        replaceActiveTabValue(TextFieldValue(nextText, TextRange(nextCursor)))
+        replaceActiveTabValue(TextFieldValue(nextText, TextRange(nextCursor), composition = null))
+        if (state.settings.showAutocomplete) {
+            scheduleCompletions(nextText, nextCursor, active.language, state.customSnippets)
+        }
     }
 
     fun moveCursorBy(delta: Int) {
@@ -845,6 +858,33 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             val statusMap = gitState.changes.associate { it.relativePath to it.status }
             val tree = fileRepository.buildFileTree(projectId, statusMap)
             _uiState.update { it.copy(gitState = gitState, fileTree = tree) }
+            refreshGitPanelRemoteData()
+        }
+    }
+
+    fun refreshGitPanelRemoteData() {
+        val token = effectiveGitHubToken()
+        val gitState = _uiState.value.gitState
+        val parsed = GitHubApiClient.parseOwnerRepo(gitState.remoteUrl)
+        val branch = _uiState.value.gitHubHub.selectedCommitBranch.ifBlank { gitState.currentBranch }
+        viewModelScope.launch {
+            if (token.isNotBlank() && _uiState.value.gitHubHub.myRepos.isEmpty()) {
+                launch { loadMyGitHubReposInternal(token) }
+            }
+            if (parsed == null) return@launch
+            val (owner, repo) = parsed
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true, errorMessage = null)) }
+            val branchesJob = launch {
+                gitHubApi.listRemoteBranches(owner, repo, token).onSuccess { branches ->
+                    _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(remoteBranches = branches)) }
+                }
+            }
+            val commitsJob = launch { loadRemoteCommitsInternal(owner, repo, branch, token, page = 1, append = false) }
+            val workflowsJob = launch { loadWorkflowsAndRunsInternal(owner, repo, token) }
+            branchesJob.join()
+            commitsJob.join()
+            workflowsJob.join()
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
         }
     }
 
@@ -855,16 +895,40 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             val gitState = gitEngine.initRepo(projectId, remoteUrl)
             _uiState.update { it.copy(gitState = gitState) }
             refreshTreeAndGit()
+            if (remoteUrl.isNotBlank()) refreshGitPanelRemoteData()
             showToast("Initialized Git repository")
         }
     }
 
     fun gitSetRemote(remoteUrl: String) {
         val projectId = _uiState.value.activeProject?.id ?: return
+        val cleaned = remoteUrl.trim()
         viewModelScope.launch {
-            val gitState = gitEngine.setRemoteUrl(projectId, remoteUrl)
-            _uiState.update { it.copy(gitState = gitState) }
-            showToast("Updated remote origin URL")
+            val gitState = gitEngine.setRemoteUrl(projectId, cleaned)
+            _uiState.update {
+                it.copy(
+                    gitState = gitState,
+                    gitHubHub = it.gitHubHub.copy(
+                        remoteBranches = emptyList(),
+                        selectedCommitBranch = gitState.currentBranch,
+                        remoteCommits = emptyList(),
+                        remoteCommitsPage = 1,
+                        hasMoreRemoteCommits = false,
+                        workflows = emptyList(),
+                        workflowRuns = emptyList(),
+                        activeRunJobs = emptyList(),
+                        activeJobLogs = emptyMap(),
+                        runLogsError = null
+                    )
+                )
+            }
+            refreshTreeAndGit()
+            if (cleaned.isBlank()) {
+                showToast("Removed remote origin URL")
+            } else {
+                showToast("Updated remote origin URL")
+                refreshGitPanelRemoteData()
+            }
         }
     }
 
@@ -1034,6 +1098,46 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun gitDeleteBranch(branchName: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        viewModelScope.launch {
+            gitEngine.deleteBranch(projectId, branchName)
+                .onSuccess { gitState ->
+                    _uiState.update { it.copy(gitState = gitState) }
+                    refreshTreeAndGit()
+                    showToast("Deleted branch '$branchName'")
+                }
+                .onFailure { showToast(it.message ?: "Delete branch failed") }
+        }
+    }
+
+    fun gitCheckoutRemoteBranch(remoteBranch: String) {
+        val projectId = _uiState.value.activeProject?.id ?: return
+        val token = effectiveGitHubToken()
+        val author = effectiveAuthorName()
+        viewModelScope.launch {
+            saveAllOpenTabs()
+            _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = true)) }
+            gitEngine.checkoutRemoteBranch(projectId, remoteBranch, token, author)
+                .onSuccess { gitState ->
+                    reloadOpenTabsFromDisk()
+                    _uiState.update {
+                        it.copy(
+                            gitState = gitState.copy(isSyncing = false),
+                            gitHubHub = it.gitHubHub.copy(selectedCommitBranch = remoteBranch)
+                        )
+                    }
+                    refreshTreeAndGit()
+                    loadRemoteCommits(remoteBranch)
+                    showToast("Checked out origin/$remoteBranch")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(gitState = it.gitState.copy(isSyncing = false)) }
+                    showToast(err.message ?: "Failed to checkout origin/$remoteBranch")
+                }
+        }
+    }
+
     fun gitCloneRepository(repoUrl: String, branch: String, tokenOverride: String = "") {
         val effectiveToken = effectiveGitHubToken(tokenOverride)
         val author = effectiveAuthorName()
@@ -1182,10 +1286,35 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             .onFailure { err -> _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(errorMessage = err.message)) } }
     }
 
-    private suspend fun loadRemoteCommitsInternal(owner: String, repo: String, branch: String, token: String) {
-        gitHubApi.listRemoteCommits(owner, repo, branch, token)
+    private suspend fun loadRemoteCommitsInternal(
+        owner: String,
+        repo: String,
+        branch: String,
+        token: String,
+        page: Int = 1,
+        append: Boolean = false
+    ) {
+        val perPage = 50
+        gitHubApi.listRemoteCommits(owner, repo, branch, token, page = page, perPage = perPage)
             .onSuccess { commits ->
-                _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(remoteCommits = commits, selectedCommitBranch = branch)) }
+                _uiState.update { state ->
+                    val merged = if (append) {
+                        (state.gitHubHub.remoteCommits + commits).distinctBy { it.sha }
+                    } else {
+                        commits
+                    }
+                    state.copy(
+                        gitHubHub = state.gitHubHub.copy(
+                            remoteCommits = merged,
+                            selectedCommitBranch = branch,
+                            remoteCommitsPage = page,
+                            hasMoreRemoteCommits = commits.size >= perPage
+                        )
+                    )
+                }
+            }
+            .onFailure { err ->
+                _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(errorMessage = err.message)) }
             }
     }
 
@@ -1247,6 +1376,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                             .onSuccess { msg -> showToast(msg) }
                             .onFailure { err -> showToast(err.message ?: "Repo created, push failed") }
                         refreshTreeAndGit()
+                        refreshGitPanelRemoteData()
                     }
                 }
                 .onFailure { err -> showToast(err.message ?: "Create repository failed") }
@@ -1315,7 +1445,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                             overlay = WorkspaceOverlay.PatchDiff(
                                 title = "PR #${pr.number}: ${pr.title}",
                                 subtitle = "${pr.headBranch} -> ${pr.baseBranch} • ${files.size} file(s)",
-                                files = files
+                                files = files,
+                                returnToHub = true
                             )
                         )
                     }
@@ -1364,12 +1495,26 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val targetBranch = branch ?: _uiState.value.gitHubHub.selectedCommitBranch.ifBlank { _uiState.value.gitState.currentBranch }
         viewModelScope.launch {
             _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
-            loadRemoteCommitsInternal(parsed.first, parsed.second, targetBranch, token)
+            loadRemoteCommitsInternal(parsed.first, parsed.second, targetBranch, token, page = 1, append = false)
             _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
         }
     }
 
-    fun openRemoteCommitDiff(commit: GitHubRemoteCommit) {
+    fun loadMoreRemoteCommits() {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val hub = _uiState.value.gitHubHub
+        if (hub.isLoadingMoreCommits || !hub.hasMoreRemoteCommits) return
+        val token = effectiveGitHubToken()
+        val targetBranch = hub.selectedCommitBranch.ifBlank { _uiState.value.gitState.currentBranch }
+        val nextPage = hub.remoteCommitsPage + 1
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoadingMoreCommits = true)) }
+            loadRemoteCommitsInternal(parsed.first, parsed.second, targetBranch, token, page = nextPage, append = true)
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoadingMoreCommits = false)) }
+        }
+    }
+
+    fun openRemoteCommitDiff(commit: GitHubRemoteCommit, returnToHub: Boolean = false) {
         val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
         val token = effectiveGitHubToken()
         viewModelScope.launch {
@@ -1382,7 +1527,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                             overlay = WorkspaceOverlay.PatchDiff(
                                 title = "${commit.shortSha}: ${commit.message}",
                                 subtitle = "${commit.author} • ${commit.date} • ${files.size} file(s)",
-                                files = files
+                                files = files,
+                                returnToHub = returnToHub
                             )
                         )
                     }
@@ -1401,6 +1547,95 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = true)) }
             loadWorkflowsAndRunsInternal(parsed.first, parsed.second, token)
             _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoading = false)) }
+        }
+    }
+
+    fun openWorkflowRunLogs(run: GitHubWorkflowRun, returnToHub: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                overlay = WorkspaceOverlay.WorkflowRunLogs(run = run, returnToHub = returnToHub),
+                gitHubHub = it.gitHubHub.copy(
+                    activeRunJobs = emptyList(),
+                    activeJobLogs = emptyMap(),
+                    loadingJobLogIds = emptySet(),
+                    isLoadingRunJobs = true,
+                    runLogsError = null
+                )
+            )
+        }
+        refreshWorkflowRunJobs(run.id)
+    }
+
+    fun refreshWorkflowRunJobs(runId: Long) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update { it.copy(gitHubHub = it.gitHubHub.copy(isLoadingRunJobs = true, runLogsError = null)) }
+            gitHubApi.listWorkflowRunJobs(parsed.first, parsed.second, runId, token)
+                .onSuccess { jobs ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(
+                                activeRunJobs = jobs,
+                                isLoadingRunJobs = false,
+                                runLogsError = null
+                            )
+                        )
+                    }
+                    // Prioritize failed job logs first, else first job
+                    val autoJob = jobs.firstOrNull { it.conclusion == "failure" } ?: jobs.firstOrNull()
+                    if (autoJob != null) {
+                        loadWorkflowJobLogs(autoJob.id, force = false)
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(
+                                isLoadingRunJobs = false,
+                                runLogsError = err.message ?: "Failed to load workflow jobs"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadWorkflowJobLogs(jobId: Long, force: Boolean = false) {
+        val parsed = GitHubApiClient.parseOwnerRepo(_uiState.value.gitState.remoteUrl) ?: return
+        val hub = _uiState.value.gitHubHub
+        if (!force && (jobId in hub.activeJobLogs || jobId in hub.loadingJobLogIds)) return
+        val token = effectiveGitHubToken()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    gitHubHub = it.gitHubHub.copy(
+                        loadingJobLogIds = it.gitHubHub.loadingJobLogIds + jobId,
+                        runLogsError = null
+                    )
+                )
+            }
+            gitHubApi.getWorkflowJobLogs(parsed.first, parsed.second, jobId, token)
+                .onSuccess { logText ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(
+                                activeJobLogs = it.gitHubHub.activeJobLogs + (jobId to logText),
+                                loadingJobLogIds = it.gitHubHub.loadingJobLogIds - jobId
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            gitHubHub = it.gitHubHub.copy(
+                                activeJobLogs = it.gitHubHub.activeJobLogs + (jobId to "Error loading logs: ${err.message ?: "Unknown error"}"),
+                                loadingJobLogIds = it.gitHubHub.loadingJobLogIds - jobId
+                            )
+                        )
+                    }
+                }
         }
     }
 
@@ -1662,7 +1897,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         showToast("Inserted '${snippet.title}'")
     }
 
-    // Preview, Console, JS Lab, Diff, Settings, Command Palette
+    // Preview, Console, Diff, Settings, Command Palette
     fun launchPreview(specificRelativePath: String? = null) {
         val state = _uiState.value
         val projectId = state.activeProject?.id ?: return
@@ -1680,10 +1915,6 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             }
             _uiState.update { it.copy(overlay = WorkspaceOverlay.Preview(entry), consoleLogs = emptyList()) }
         }
-    }
-
-    fun openJsLab() {
-        _uiState.update { it.copy(overlay = WorkspaceOverlay.JsLab) }
     }
 
     fun smartRunActiveFile() {
@@ -1851,10 +2082,6 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         terminalController.onCleared()
     }
 
-    fun updateJsLabCode(code: String) {
-        _uiState.update { it.copy(jsLabCode = code) }
-    }
-
     fun openDiffViewer(change: GitFileChange) {
         _uiState.update { it.copy(overlay = WorkspaceOverlay.DiffViewer(change)) }
     }
@@ -1986,7 +2213,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         completionsJob = viewModelScope.launch {
-            delay(DevicePerformanceProfile.completionDebounceMs)
+            delay(if (DevicePerformanceProfile.isLowEndDevice) 55L else 30L)
             val items = withContext(Dispatchers.Default) {
                 EmmetAndCompletion.getCompletions(
                     text = text,

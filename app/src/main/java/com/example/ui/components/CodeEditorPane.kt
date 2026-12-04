@@ -30,7 +30,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -225,7 +228,6 @@ fun CodeEditorPane(
     onCloseFindReplace: () -> Unit,
     onOpenDrawer: () -> Unit,
     onNewFile: () -> Unit,
-    onOpenJsLab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSyntaxPalette.current
@@ -234,7 +236,6 @@ fun CodeEditorPane(
         EmptyWorkspaceHero(
             onOpenFiles = onOpenDrawer,
             onNewFile = onNewFile,
-            onOpenJsLab = onOpenJsLab,
             modifier = modifier
         )
         return
@@ -431,45 +432,55 @@ fun CodeEditorPane(
                         lineHeight = lineHeight,
                         color = palette.textPrimary
                     ),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Ascii
+                    ),
                     cursorBrush = SolidColor(palette.accent),
                     visualTransformation = transformation
                 )
             }
         }
 
-        // Autocomplete & Emmet Suggestion Strip
+        // Autocomplete, Block & Emmet Suggestion Strip
         if (settings.showAutocomplete && completions.isNotEmpty()) {
+            HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.surfaceElevated)
-                    .padding(vertical = 5.dp),
+                    .padding(vertical = 6.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(completions, key = { "${it.kind}_${it.label}" }) { item ->
+                items(completions, key = { "${it.kind}_${it.label}_${it.detail}" }) { item ->
+                    val kindColor = when (item.kind) {
+                        "EMMET", "BLK" -> palette.runGreen
+                        "SYM" -> palette.type
+                        "SNIP", "TAG" -> palette.keyword
+                        else -> palette.accent
+                    }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(palette.surfaceChrome)
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
+                            .border(1.dp, kindColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                             .clickable { onApplyCompletion(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("completion_${item.label}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = item.kind,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when (item.kind) {
-                                "EMMET" -> palette.runGreen
-                                "SYM" -> palette.type
-                                "SNIP" -> palette.keyword
-                                else -> palette.accent
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
+                        Surface(color = kindColor.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                            Text(
+                                text = item.kind,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = kindColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
                         Column {
                             Text(
                                 text = item.label,
@@ -477,7 +488,7 @@ fun CodeEditorPane(
                                     fontFamily = codeFontFamily,
                                     fontSize = 12.sp,
                                     color = palette.textPrimary,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.SemiBold
                                 ),
                                 maxLines = 1
                             )
@@ -1012,7 +1023,6 @@ fun CompactIdeInput(
 private fun EmptyWorkspaceHero(
     onOpenFiles: () -> Unit,
     onNewFile: () -> Unit,
-    onOpenJsLab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSyntaxPalette.current
@@ -1072,7 +1082,7 @@ private fun EmptyWorkspaceHero(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Open a file from the workspace sidebar, create a new source file, or launch the instant JavaScript Lab.",
+            text = "Open a file from the workspace sidebar or create a new source file to start coding.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.gutterText
         )
@@ -1095,15 +1105,6 @@ private fun EmptyWorkspaceHero(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("New File")
             }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onOpenJsLab,
-            modifier = Modifier.testTag("empty_js_lab_btn")
-        ) {
-            Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Open JavaScript Lab")
         }
     }
 }

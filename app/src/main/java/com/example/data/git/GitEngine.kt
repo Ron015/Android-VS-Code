@@ -102,10 +102,16 @@ class GitEngine(
 
     suspend fun setRemoteUrl(projectId: String, remoteUrl: String, remoteSha: String? = null): GitRepoState =
         withContext(Dispatchers.IO) {
-            if (!headFile(projectId).exists()) initRepo(projectId, remoteUrl)
+            val trimmed = remoteUrl.trim()
+            if (!headFile(projectId).exists()) initRepo(projectId, trimmed)
             val headJson = JSONObject(headFile(projectId).readText())
-            headJson.put("remoteUrl", remoteUrl.trim())
-            if (remoteSha != null) headJson.put("lastSyncedRemoteSha", remoteSha)
+            val previousUrl = headJson.optString("remoteUrl", "")
+            headJson.put("remoteUrl", trimmed)
+            if (remoteSha != null) {
+                headJson.put("lastSyncedRemoteSha", remoteSha)
+            } else if (!previousUrl.equals(trimmed, ignoreCase = true)) {
+                headJson.put("lastSyncedRemoteSha", "")
+            }
             headFile(projectId).writeText(headJson.toString())
             loadRepoState(projectId)
         }
@@ -348,6 +354,45 @@ class GitEngine(
             }
             commit(projectId, "Merge branch '$sourceBranch' into $currentBranch", authorName)
         }
+
+    suspend fun deleteBranch(projectId: String, targetBranch: String): Result<GitRepoState> = withContext(Dispatchers.IO) {
+        val headJson = JSONObject(headFile(projectId).readText())
+        val currentBranch = headJson.optString("branch", "main")
+        if (targetBranch == currentBranch) {
+            return@withContext Result.failure(IllegalArgumentException("Cannot delete the currently checked out branch"))
+        }
+        val branchesJson = JSONObject(branchesFile(projectId).readText())
+        if (!branchesJson.has(targetBranch)) {
+            return@withContext Result.failure(IllegalArgumentException("Branch '$targetBranch' not found"))
+        }
+        branchesJson.remove(targetBranch)
+        branchesFile(projectId).writeText(branchesJson.toString())
+        Result.success(loadRepoState(projectId))
+    }
+
+    suspend fun checkoutRemoteBranch(
+        projectId: String,
+        remoteBranch: String,
+        token: String,
+        authorName: String
+    ): Result<GitRepoState> = withContext(Dispatchers.IO) {
+        val clean = remoteBranch.trim()
+        if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Branch name is required"))
+        if (!headFile(projectId).exists()) initRepo(projectId)
+        val branchesJson = JSONObject(branchesFile(projectId).readText())
+        val headJson = JSONObject(headFile(projectId).readText())
+        if (!branchesJson.has(clean)) {
+            val currentBranch = headJson.optString("branch", "main")
+            val currentHash = branchesJson.optString(currentBranch, "")
+            branchesJson.put(clean, currentHash)
+            branchesFile(projectId).writeText(branchesJson.toString())
+        }
+        headJson.put("branch", clean)
+        headJson.put("lastSyncedRemoteSha", "")
+        headFile(projectId).writeText(headJson.toString())
+        writeStagedSet(projectId, emptySet())
+        pullFromRemote(projectId, token, authorName, fastForwardOnly = false)
+    }
 
     suspend fun cloneRemoteRepository(
         repoUrl: String,
