@@ -89,14 +89,16 @@ import com.example.data.model.CompletionItem
 import com.example.data.model.DiagnosticIssue
 import com.example.data.model.EditorSettings
 import com.example.data.model.OpenTab
+import com.example.data.model.OpenTabHeader
 import com.example.editor.SyntaxHighlightTransformation
 import com.example.ui.theme.IdeThemes
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.theme.toFontFamily
+import com.example.util.DevicePerformanceProfile
 
 @Composable
 fun OpenTabsBar(
-    tabs: List<OpenTab>,
+    tabs: List<OpenTabHeader>,
     activeTabPath: String?,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -273,20 +275,23 @@ fun CodeEditorPane(
         }
         sb.toString()
     }
-    val lineNumbersAnnotated = remember(lineNumbersBaseText, currentLine, settings.highlightActiveLine, palette.accent) {
-        val builder = androidx.compose.ui.text.AnnotatedString.Builder(lineNumbersBaseText)
-        if (settings.highlightActiveLine && currentLine in 1..lineCount) {
-            // Locate exact span of currentLine inside lineNumbersBaseText in O(line) without allocations
+    val maxHighlightedGutterLines = if (DevicePerformanceProfile.isLowEndDevice) 400 else 1200
+    val highlightLineKey = if (settings.highlightActiveLine && lineCount <= maxHighlightedGutterLines) currentLine else -1
+    val lineNumbersAnnotated = remember(lineNumbersBaseText, highlightLineKey, palette.accent) {
+        if (highlightLineKey !in 1..lineCount) {
+            androidx.compose.ui.text.AnnotatedString(lineNumbersBaseText)
+        } else {
+            val builder = androidx.compose.ui.text.AnnotatedString.Builder(lineNumbersBaseText)
             var lineIdx = 1
             var start = 0
             val len = lineNumbersBaseText.length
-            while (lineIdx < currentLine && start < len) {
+            while (lineIdx < highlightLineKey && start < len) {
                 val nl = lineNumbersBaseText.indexOf('\n', start)
                 if (nl < 0) break
                 start = nl + 1
                 lineIdx++
             }
-            if (lineIdx == currentLine && start < len) {
+            if (lineIdx == highlightLineKey && start < len) {
                 val end = lineNumbersBaseText.indexOf('\n', start).let { if (it < 0) len else it }
                 builder.addStyle(
                     androidx.compose.ui.text.SpanStyle(
@@ -297,8 +302,8 @@ fun CodeEditorPane(
                     end
                 )
             }
+            builder.toAnnotatedString()
         }
-        builder.toAnnotatedString()
     }
 
     val transformation = remember(activeTab.language, palette, findQuery, findCaseSensitive, showFindReplace) {
@@ -317,8 +322,8 @@ fun CodeEditorPane(
             .imePadding()
             .navigationBarsPadding()
     ) {
-        // In-File Find & Replace Overlay Bar
-        AnimatedVisibility(visible = showFindReplace) {
+        // In-File Find & Replace Overlay Bar (instant toggle without animation jank on low-end devices)
+        if (showFindReplace) {
             FindReplaceBar(
                 findQuery = findQuery,
                 replaceQuery = replaceQuery,
@@ -334,39 +339,37 @@ fun CodeEditorPane(
         }
 
         // Real-time Diagnostics Strip
-        AnimatedVisibility(visible = diagnostics.isNotEmpty()) {
-            val firstIssue = diagnostics.firstOrNull()
-            if (firstIssue != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(palette.diffRemoveBg)
-                        .clickable { onJumpToLine(firstIssue.line) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = "Syntax issue",
-                        tint = palette.diffRemoveText,
-                        modifier = Modifier.size(16.dp)
-                    )
+        val firstIssue = diagnostics.firstOrNull()
+        if (firstIssue != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.diffRemoveBg)
+                    .clickable { onJumpToLine(firstIssue.line) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = "Syntax issue",
+                    tint = palette.diffRemoveText,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Ln ${firstIssue.line}: ${firstIssue.message}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.diffRemoveText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (diagnostics.size > 1) {
                     Text(
-                        text = "Ln ${firstIssue.line}: ${firstIssue.message}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.diffRemoveText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        text = "+${diagnostics.size - 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.diffRemoveText
                     )
-                    if (diagnostics.size > 1) {
-                        Text(
-                            text = "+${diagnostics.size - 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.diffRemoveText
-                        )
-                    }
                 }
             }
         }
@@ -435,7 +438,7 @@ fun CodeEditorPane(
         }
 
         // Autocomplete & Emmet Suggestion Strip
-        AnimatedVisibility(visible = settings.showAutocomplete && completions.isNotEmpty()) {
+        if (settings.showAutocomplete && completions.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()

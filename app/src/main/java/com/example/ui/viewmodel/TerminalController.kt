@@ -10,6 +10,7 @@ import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRepoCatalogService
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.data.terminal.TermuxSessionManager
+import com.example.util.DevicePerformanceProfile
 import com.termux.x11.TermuxX11Manager
 import com.termux.x11.X11ProtocolTypes
 import kotlinx.coroutines.CoroutineScope
@@ -113,12 +114,17 @@ class TerminalController(
                 }
             }
             launch(Dispatchers.IO) {
+                // Let the first Compose frame finish uncontended on low-end CPUs before background probes
+                delay(350)
                 sessionManager.prewarmShellProbe()
                 val x11 = TermuxX11Manager.getInstance()
                 x11.addHostListener(x11HostListener)
                 x11.ensurePreSetupReady()
             }
-            refreshInstalledRuntimes()
+            launch {
+                delay(250)
+                refreshInstalledRuntimes()
+            }
         }
     }
 
@@ -215,11 +221,16 @@ class TerminalController(
         sessionManager.closeSession(sessionId, dir)
     }
 
+    fun runFirstOpenAptUpgradeIfNeeded(projectId: String) {
+        sessionManager.runFirstOpenAptUpgradeIfNeeded(fileRepo.getProjectDir(projectId))
+    }
+
     fun toggleBottomPanel(projectId: String, forceOpen: Boolean? = null, paneTab: Int? = null) {
         val currentOpen = uiState.value.terminal.isBottomPanelOpen
         val nextOpen = forceOpen ?: !currentOpen
         if (nextOpen) {
             ensureDefaultSession(projectId)
+            runFirstOpenAptUpgradeIfNeeded(projectId)
         }
         uiState.update { s ->
             s.copy(
@@ -488,7 +499,11 @@ class TerminalController(
             val mgr = TermuxX11Manager.getInstance()
             mgr.ensurePreSetupReady()
             val target = displayNumber ?: mgr.activeDisplayNumber
-            mgr.createOrGetDisplay(target, 1280, 720)
+            mgr.createOrGetDisplay(
+                target,
+                DevicePerformanceProfile.x11DefaultWidth,
+                DevicePerformanceProfile.x11DefaultHeight
+            )
             mgr.selectDisplay(target)
             uiState.update { s ->
                 s.copy(

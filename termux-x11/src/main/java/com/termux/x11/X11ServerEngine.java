@@ -115,7 +115,7 @@ public final class X11ServerEngine {
         );
         this.rootWindow.backgroundPixel = 0xFF0E131D;
         this.rootWindow.mapped = true;
-        this.rootWindow.ensureBitmap(0xFF0E131D);
+        // Lazy root bitmap allocation: 0 KB RAM until a GUI client explicitly draws onto the root window
         windows.put(rootWindow.id, rootWindow);
 
         chromeBgPaint.setColor(0xFF1B2333);
@@ -242,7 +242,14 @@ public final class X11ServerEngine {
         if (w == screenWidth && h == screenHeight) return;
         screenWidth = w;
         screenHeight = h;
-        rootWindow.resize(w, h, 0xFF0E131D);
+        synchronized (rootWindow) {
+            if (rootWindow.bitmap != null && !rootWindow.bitmap.isRecycled()) {
+                rootWindow.resize(w, h, 0xFF0E131D);
+            } else {
+                rootWindow.width = w;
+                rootWindow.height = h;
+            }
+        }
         notifyFrameDirty();
         notifyStateChanged(false);
     }
@@ -327,8 +334,7 @@ public final class X11ServerEngine {
         boolean showChrome = isTopLevel && !win.overrideRedirect && (win.width < screenWidth - 8 || win.height < screenHeight - 8);
         if (showChrome) {
             int topBarY = Math.max(0, wy - TITLE_BAR_HEIGHT);
-            RectF bar = new RectF(wx - 1f, topBarY, wx + win.width + 1f, wy);
-            canvas.drawRect(bar, chromeBgPaint);
+            canvas.drawRect(wx - 1f, topBarY, wx + win.width + 1f, wy, chromeBgPaint);
             String label = (win.title != null && !win.title.isEmpty()) ? win.title : ("X11 Window 0x" + Integer.toHexString(win.id));
             canvas.save();
             canvas.clipRect(wx + 6f, topBarY, wx + win.width - 28f, wy);

@@ -72,8 +72,10 @@ import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRepoCatalogService
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.viewmodel.MissingRuntimePrompt
-
-private const val PAGE_STEP = 100
+import com.example.util.DevicePerformanceProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Live Termux APT Package Manager panel inside the RonIDE workspace drawer.
@@ -98,15 +100,21 @@ fun ExtensionsPanel(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSyntaxPalette.current
+    val pageStep = remember { DevicePerformanceProfile.extensionsPageSize }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(TermuxCatalogTab.LANGUAGES) }
     var selectedRepo by remember { mutableStateOf<TermuxAptRepo?>(null) } // null = All repos
     var installedOnly by remember { mutableStateOf(false) }
     var customPkgInput by remember { mutableStateOf("") }
-    var visibleLimit by remember { mutableIntStateOf(PAGE_STEP) }
+    var visibleLimit by remember { mutableIntStateOf(pageStep) }
 
     LaunchedEffect(selectedTab, selectedRepo, searchQuery, installedOnly) {
-        visibleLimit = PAGE_STEP
+        visibleLimit = pageStep
+    }
+
+    // Pre-partition packages by tab once per catalog refresh so tab switching is instant O(1)
+    val packagesByTab = remember(packages) {
+        packages.groupBy { it.tab }
     }
 
     // Single O(N) pass to count packages per tab (respecting selected repo) and per repo
@@ -134,16 +142,33 @@ fun ExtensionsPanel(
         intArrayOf(langs, exts, libs, mainCnt, x11Cnt, turCnt)
     }
 
-    val filtered = remember(packages, selectedTab, selectedRepo, installedOnly, searchQuery, installedIds) {
+    // Off-main-thread debounced filtering so searching 4,000+ APT packages never drops frames on low-end devices
+    var filtered by remember { mutableStateOf<List<TermuxExtensionPkg>>(emptyList()) }
+    LaunchedEffect(packagesByTab, selectedTab, selectedRepo, installedOnly, searchQuery, installedIds) {
         val query = searchQuery.trim()
-        packages.filter { pkg ->
-            if (pkg.tab != selectedTab) return@filter false
-            if (selectedRepo != null && pkg.repo != selectedRepo) return@filter false
-            if (installedOnly && pkg.id !in installedIds) return@filter false
-            if (query.isEmpty()) return@filter true
-            pkg.displayName.contains(query, ignoreCase = true) ||
-                pkg.pkgName.contains(query, ignoreCase = true) ||
-                pkg.description.contains(query, ignoreCase = true)
+        if (query.isNotEmpty()) {
+            delay(140)
+        }
+        val bucket = packagesByTab[selectedTab].orEmpty()
+        filtered = withContext(Dispatchers.Default) {
+            if (selectedRepo == null && !installedOnly && query.isEmpty()) {
+                bucket
+            } else {
+                val out = ArrayList<TermuxExtensionPkg>(bucket.size.coerceAtMost(256))
+                for (pkg in bucket) {
+                    if (selectedRepo != null && pkg.repo != selectedRepo) continue
+                    if (installedOnly && pkg.id !in installedIds) continue
+                    if (query.isNotEmpty() &&
+                        !pkg.displayName.contains(query, ignoreCase = true) &&
+                        !pkg.pkgName.contains(query, ignoreCase = true) &&
+                        !pkg.description.contains(query, ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    out.add(pkg)
+                }
+                out
+            }
         }
     }
 
@@ -506,13 +531,13 @@ fun ExtensionsPanel(
                     val remaining = filtered.size - displayed.size
                     item(key = "load_more_packages") {
                         OutlinedButton(
-                            onClick = { visibleLimit += PAGE_STEP },
+                            onClick = { visibleLimit += pageStep },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("ext_load_more_btn")
                         ) {
                             Text(
-                                text = "Load more (+${remaining.coerceAtMost(PAGE_STEP)} of $remaining remaining)",
+                                text = "Load more (+${remaining.coerceAtMost(pageStep)} of $remaining remaining)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.accent
                             )

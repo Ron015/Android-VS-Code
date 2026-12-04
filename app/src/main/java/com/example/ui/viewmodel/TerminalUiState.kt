@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.compose.runtime.Immutable
 import com.example.data.model.CodeLanguage
 import com.example.data.model.CodeRunResult
 import com.example.data.model.TermuxSessionMeta
@@ -7,6 +8,7 @@ import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.termux.x11.X11ProtocolTypes
 
+@Immutable
 data class MissingRuntimePrompt(
     val pkg: TermuxExtensionPkg,
     val fileName: String,
@@ -14,6 +16,7 @@ data class MissingRuntimePrompt(
     val language: CodeLanguage
 )
 
+@Immutable
 data class TerminalUiState(
     val isBottomPanelOpen: Boolean = false,
     val bottomPanelHeightDp: Float = 260f,

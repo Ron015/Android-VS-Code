@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.DrawerTab
+import com.example.data.model.OpenTabHeader
 import com.example.data.model.WorkspaceOverlay
 import com.example.ui.components.BottomTermuxPanel
 import com.example.ui.components.CodeEditorPane
@@ -511,8 +512,19 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     )
                                 }
 
+                                val cachedTabHeaders = remember { mutableStateOf<List<OpenTabHeader>>(emptyList()) }
+                                val tabHeaders = remember(state.openTabs) {
+                                    val next = state.openTabs.map { it.toHeader() }
+                                    if (cachedTabHeaders.value == next) {
+                                        cachedTabHeaders.value
+                                    } else {
+                                        cachedTabHeaders.value = next
+                                        next
+                                    }
+                                }
+
                                 OpenTabsBar(
-                                    tabs = state.openTabs,
+                                    tabs = tabHeaders,
                                     activeTabPath = state.activeTabPath,
                                     onSelectTab = viewModel::selectTab,
                                     onCloseTab = viewModel::closeTab,
@@ -591,6 +603,9 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             }
                         }
                     } else {
+                        val isDrawerVisible = drawerState.currentValue != DrawerValue.Closed ||
+                            drawerState.targetValue != DrawerValue.Closed ||
+                            drawerState.isAnimationRunning
                         ModalNavigationDrawer(
                             drawerState = drawerState,
                             drawerContent = {
@@ -598,7 +613,11 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     drawerContainerColor = palette.surfaceChrome,
                                     modifier = Modifier.width(326.dp)
                                 ) {
-                                    drawerBody(Modifier.fillMaxSize())
+                                    if (isDrawerVisible) {
+                                        drawerBody(Modifier.fillMaxSize())
+                                    } else {
+                                        Box(modifier = Modifier.fillMaxSize())
+                                    }
                                 }
                             },
                             content = mainWorkspace

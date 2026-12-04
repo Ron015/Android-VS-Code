@@ -41,11 +41,14 @@ public class LorieView extends SurfaceView implements SurfaceHolder.Callback, X1
     private final Paint cursorFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cursorStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bgPaint = new Paint();
+    private final Path cursorPath = new Path();
+    private final RectF clipRectF = new RectF();
 
     private volatile X11ServerEngine engine;
     private volatile TouchMode touchMode = TouchMode.DIRECT_TOUCH;
     private volatile boolean surfaceReady = false;
     private volatile boolean autoFitDisplaySize = true;
+    private volatile long frameIntervalMs = 16L;
 
     // Viewport transform (surface coords -> X11 coords)
     private float drawScale = 1f;
@@ -128,10 +131,14 @@ public class LorieView extends SurfaceView implements SurfaceHolder.Callback, X1
         scheduleRender();
     }
 
+    public void setFrameIntervalMs(long intervalMs) {
+        this.frameIntervalMs = Math.max(16L, Math.min(intervalMs, 66L));
+    }
+
     public void scheduleRender() {
         if (!surfaceReady) return;
         if (frameScheduled.compareAndSet(false, true)) {
-            mainHandler.postDelayed(renderRunnable, 16L);
+            mainHandler.postDelayed(renderRunnable, frameIntervalMs);
         }
     }
 
@@ -160,7 +167,8 @@ public class LorieView extends SurfaceView implements SurfaceHolder.Callback, X1
             canvas.save();
             canvas.translate(drawOffsetX, drawOffsetY);
             canvas.scale(drawScale, drawScale);
-            canvas.clipRect(new RectF(0f, 0f, dispW, dispH));
+            clipRectF.set(0f, 0f, dispW, dispH);
+            canvas.clipRect(clipRectF);
             eng.compositeToCanvas(canvas);
             drawCursor(canvas, eng.getPointerX(), eng.getPointerY());
             canvas.restore();
@@ -175,17 +183,17 @@ public class LorieView extends SurfaceView implements SurfaceHolder.Callback, X1
     }
 
     private void drawCursor(Canvas canvas, int px, int py) {
-        Path arrow = new Path();
-        arrow.moveTo(px, py);
-        arrow.lineTo(px, py + 18f);
-        arrow.lineTo(px + 5f, py + 13.5f);
-        arrow.lineTo(px + 9f, py + 21f);
-        arrow.lineTo(px + 12f, py + 19.5f);
-        arrow.lineTo(px + 8f, py + 12f);
-        arrow.lineTo(px + 14f, py + 12f);
-        arrow.close();
-        canvas.drawPath(arrow, cursorFillPaint);
-        canvas.drawPath(arrow, cursorStrokePaint);
+        cursorPath.rewind();
+        cursorPath.moveTo(px, py);
+        cursorPath.lineTo(px, py + 18f);
+        cursorPath.lineTo(px + 5f, py + 13.5f);
+        cursorPath.lineTo(px + 9f, py + 21f);
+        cursorPath.lineTo(px + 12f, py + 19.5f);
+        cursorPath.lineTo(px + 8f, py + 12f);
+        cursorPath.lineTo(px + 14f, py + 12f);
+        cursorPath.close();
+        canvas.drawPath(cursorPath, cursorFillPaint);
+        canvas.drawPath(cursorPath, cursorStrokePaint);
     }
 
     private int surfaceXToDisplayX(float sx) {

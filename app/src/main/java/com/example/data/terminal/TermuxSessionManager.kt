@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.example.data.model.TermuxSessionMeta
+import com.example.util.DevicePerformanceProfile
 import com.termux.shared.shell.TermuxShellEnvironmentClient
 import com.termux.shared.termux.TermuxConstants
 import com.termux.terminal.TerminalColors
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Session registry managing upstream [com.termux.terminal.TerminalSession] instances backed by
@@ -54,6 +56,12 @@ class TermuxSessionManager(
     private var activeTerminalViewRef: WeakReference<TerminalView>? = null
     private val pendingCommands = ConcurrentHashMap<String, MutableList<String>>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val screenUpdateScheduled = AtomicBoolean(false)
+    private val firstOpenUpgradeChecked = AtomicBoolean(false)
+    private val screenUpdateRunnable = Runnable {
+        screenUpdateScheduled.set(false)
+        activeTerminalViewRef?.get()?.onScreenUpdated()
+    }
     private var sessionCounter = 1
 
     @Volatile
@@ -62,11 +70,20 @@ class TermuxSessionManager(
     @Volatile
     private var cachedLaunchHadBash: Boolean = false
 
+    private fun scheduleTerminalScreenUpdate() {
+        if (screenUpdateScheduled.compareAndSet(false, true)) {
+            mainHandler.postDelayed(
+                screenUpdateRunnable,
+                DevicePerformanceProfile.terminalRedrawIntervalMs
+            )
+        }
+    }
+
     private val sessionClient = object : TerminalSessionClient {
         override fun onTextChanged(changedSession: TerminalSession) {
             val view = activeTerminalViewRef?.get()
             if (view != null && view.mTermSession === changedSession) {
-                view.onScreenUpdated()
+                scheduleTerminalScreenUpdate()
             }
         }
 
@@ -229,7 +246,7 @@ class TermuxSessionManager(
             safeDir.absolutePath,
             launch.args,
             env,
-            TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
+            DevicePerformanceProfile.terminalTranscriptRows,
             sessionClient
         )
         val label = customName ?: "${launch.displayName} ${sessionCounter++}"
@@ -373,6 +390,19 @@ class TermuxSessionManager(
         } else if (session.pid == 0) {
             pendingCommands.getOrPut(session.mHandle) { mutableListOf() }.add(line)
         }
+    }
+
+    /**
+     * Runs `apt update && apt upgrade -y` once on the very first terminal open,
+     * persisted across launches via SharedPreferences so subsequent opens remain instant.
+     */
+    fun runFirstOpenAptUpgradeIfNeeded(workingDir: File) {
+        if (!firstOpenUpgradeChecked.compareAndSet(false, true)) return
+        val prefs = appContext.getSharedPreferences("ronide_terminal_prefs", Context.MODE_PRIVATE)
+        val key = "first_open_apt_upgrade_done_v1"
+        if (prefs.getBoolean(key, false)) return
+        prefs.edit().putBoolean(key, true).apply()
+        runCommandInActiveSession("apt update && apt upgrade -y", workingDir)
     }
 
     fun sendCtrlC() {
@@ -627,7 +657,7 @@ class TermuxSessionManager(
         val filesPath = prefixDir.parentFile?.absolutePath ?: "/data/data/com.ron.ide/files"
 
         val script = buildString {
-            appendLine("# RonIDE Termux W^X linker64 shell bridge v3 (main + x11-repo + tur-repo + Termux:X11)")
+            appendLine("# RonIDE Termux W^X linker64 shell bridge v4 (main + x11-repo + tur-repo + Termux:X11)")
             appendLine("export PREFIX=\"$prefixPath\"")
             appendLine("export TERMINFO=\"$prefixPath/share/terminfo\"")
             appendLine("export TERMINFO_DIRS=\"$prefixPath/share/terminfo\"")
@@ -987,6 +1017,55 @@ class TermuxSessionManager(
             appendLine("    /^\$/ { if (p != \"\" && index(s, \"installed\") > 0 && !seen[p]) { seen[p]=1; printf \"%s/%s [installed]\\n\", p, v }; p=s=v=\"\" }' \"\$_RON_STATUS\"")
             appendLine("}")
             appendLine()
+            appendLine("_ron_pkg_upgrade() {")
+            appendLine("  if [ ! -s \"\$_RON_MAIN_IDX\" ]; then")
+            appendLine("    _ron_pkg_update || return 1")
+            appendLine("  fi")
+            appendLine("  local idxs=()")
+            appendLine("  [ -s \"\$_RON_MAIN_IDX\" ] && idxs+=(\"\$_RON_MAIN_IDX\")")
+            appendLine("  [ -s \"\$_RON_X11_IDX\" ] && idxs+=(\"\$_RON_X11_IDX\")")
+            appendLine("  [ -s \"\$_RON_TUR_IDX\" ] && idxs+=(\"\$_RON_TUR_IDX\")")
+            appendLine("  if [ \"\${#idxs[@]}\" -eq 0 ]; then")
+            appendLine("    echo \"All packages are up to date.\"")
+            appendLine("    return 0")
+            appendLine("  fi")
+            appendLine("  local to_upgrade")
+            appendLine("  to_upgrade=\$(\"\$RON_LINKER\" \"\$PREFIX/bin/gawk\" -v statusf=\"\$_RON_STATUS\" '")
+            appendLine("    BEGIN {")
+            appendLine("      skip[\"bash\"]=1; skip[\"coreutils\"]=1; skip[\"dash\"]=1; skip[\"dpkg\"]=1; skip[\"apt\"]=1;")
+            appendLine("      skip[\"libandroid-support\"]=1; skip[\"libc++\"]=1; skip[\"readline\"]=1; skip[\"ncurses\"]=1;")
+            appendLine("      skip[\"tur-repo\"]=1; skip[\"x11-repo\"]=1; skip[\"termux-x11-nightly\"]=1;")
+            appendLine("      while ((getline line < statusf) > 0) {")
+            appendLine("        if (line ~ /^Package: /) { sp = substr(line, 10) }")
+            appendLine("        else if (line ~ /^Status:.*installed/) { ok = 1 }")
+            appendLine("        else if (line ~ /^Version: /) { sv = substr(line, 10) }")
+            appendLine("        else if (line == \"\") { if (sp != \"\" && ok && sv != \"\") inst[sp] = sv; sp=\"\"; sv=\"\"; ok=0 }")
+            appendLine("      }")
+            appendLine("      if (sp != \"\" && ok && sv != \"\") inst[sp] = sv")
+            appendLine("      close(statusf)")
+            appendLine("    }")
+            appendLine("    /^Package: / { p = substr(\$0, 10); next }")
+            appendLine("    /^Version: / {")
+            appendLine("      v = substr(\$0, 10)")
+            appendLine("      if ((p in inst) && !(p in skip) && inst[p] != v && !seen[p]) {")
+            appendLine("        seen[p] = 1")
+            appendLine("        out = (out == \"\" ? p : out \" \" p)")
+            appendLine("      }")
+            appendLine("      next")
+            appendLine("    }")
+            appendLine("    END { print out }' \"\${idxs[@]}\")")
+            appendLine("  if [ -z \"\$to_upgrade\" ]; then")
+            appendLine("    echo \"0 upgraded, 0 newly installed, 0 to remove. All packages are up to date.\"")
+            appendLine("    return 0")
+            appendLine("  fi")
+            appendLine("  echo \"Upgrading packages: \$to_upgrade\"")
+            appendLine("  local p")
+            appendLine("  for p in \$to_upgrade; do")
+            appendLine("    _ron_pkg_install \"\$p\" || true")
+            appendLine("  done")
+            appendLine("  echo \"Upgrade complete.\"")
+            appendLine("}")
+            appendLine()
             appendLine("pkg() {")
             appendLine("  local cmd=\"\$1\"")
             appendLine("  if [ -z \"\$cmd\" ]; then")
@@ -996,21 +1075,22 @@ class TermuxSessionManager(
             appendLine("  fi")
             appendLine("  shift")
             appendLine("  case \"\$cmd\" in")
-            appendLine("    update|up|upgrade) _ron_pkg_update ;;")
+            appendLine("    update) _ron_pkg_update ;;")
+            appendLine("    up|upgrade|full-upgrade|dist-upgrade) _ron_pkg_upgrade \"\$@\" ;;")
             appendLine("    install|in|i|add) _ron_pkg_install \"\$@\" ;;")
             appendLine("    search|se|s) _ron_pkg_search \"\$1\" ;;")
             appendLine("    list-installed|li) _ron_pkg_list_installed ;;")
             appendLine("    list-all|la) [ -s \"\$_RON_MAIN_IDX\" ] || _ron_pkg_update; \"\$RON_LINKER\" \"\$PREFIX/bin/grep\" -h '^Package: ' \"\$_RON_MAIN_IDX\" \"\$_RON_X11_IDX\" \"\$_RON_TUR_IDX\" 2>/dev/null | \"\$RON_LINKER\" \"\$PREFIX/bin/sed\" 's/^Package: //' ;;")
             appendLine("    show) [ -s \"\$_RON_MAIN_IDX\" ] || _ron_pkg_update; \"\$RON_LINKER\" \"\$PREFIX/bin/gawk\" -v t=\"\$1\" 'BEGIN{RS=\"\"} \$0 ~ \"^Package: \" t \"(\\n|\$)\" {print; exit}' \"\$_RON_MAIN_IDX\" \"\$_RON_X11_IDX\" \"\$_RON_TUR_IDX\" 2>/dev/null ;;")
             appendLine("    uninstall|remove|rm|purge) echo \"Removing \$*...\"; for p in \"\$@\"; do case \"\$p\" in -*) continue ;; *) \"\$RON_LINKER\" \"\$PREFIX/bin/rm\" -f \"\$PREFIX/bin/\$p\" 2>/dev/null ;; esac; done; _ron_rehash ;;")
-            appendLine("    *) echo \"Unknown pkg command: \$cmd (try: update, install, search, show, list-installed, list-all)\" ;;")
+            appendLine("    *) echo \"Unknown pkg command: \$cmd (try: update, upgrade, install, search, show, list-installed, list-all)\" ;;")
             appendLine("  esac")
             appendLine("}")
             appendLine()
             appendLine("apt() {")
             appendLine("  local cmd=\"\$1\"")
             appendLine("  if [ -z \"\$cmd\" ]; then")
-            appendLine("    echo \"apt (RonIDE Termux W^X bridge: main + x11-repo + tur-repo) — Usage: apt [update|install|search|show|list|remove]\"")
+            appendLine("    echo \"apt (RonIDE Termux W^X bridge: main + x11-repo + tur-repo) — Usage: apt [update|upgrade|install|search|show|list|remove]\"")
             appendLine("    return 0")
             appendLine("  fi")
             appendLine("  shift")

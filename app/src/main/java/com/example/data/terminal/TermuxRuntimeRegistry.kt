@@ -1,5 +1,6 @@
 package com.example.data.terminal
 
+import androidx.compose.runtime.Immutable
 import com.example.data.model.CodeLanguage
 import java.io.File
 
@@ -12,6 +13,7 @@ enum class TermuxPkgCategory(val label: String) {
     INSTALLED("Installed")
 }
 
+@Immutable
 data class TermuxExtensionPkg(
     val id: String,
     val displayName: String,

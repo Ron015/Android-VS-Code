@@ -39,6 +39,7 @@ import com.example.data.terminal.RunnerRuntimeSpec
 import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.editor.EmmetAndCompletion
+import com.example.util.DevicePerformanceProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -366,11 +367,15 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
         val textChanged = adjustedValue.text != oldText
         val now = System.currentTimeMillis()
-        val maxUndo = if (adjustedValue.text.length > 50_000) 15 else 45
+        val maxUndo = if (adjustedValue.text.length > 40_000) {
+            DevicePerformanceProfile.maxUndoHistory.coerceAtMost(10)
+        } else {
+            DevicePerformanceProfile.maxUndoHistory
+        }
         val shouldRecordUndo = textChanged && (
             active.undoStack.isEmpty() ||
                 kotlin.math.abs(adjustedValue.text.length - oldText.length) > 1 ||
-                (now - lastUndoSnapshotMs) > 350L
+                (now - lastUndoSnapshotMs) > 400L
             )
         if (shouldRecordUndo) {
             lastUndoSnapshotMs = now
@@ -509,7 +514,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val updated = active.copy(
             content = previous,
             undoStack = active.undoStack.dropLast(1),
-            redoStack = (active.redoStack + active.content).takeLast(80)
+            redoStack = (active.redoStack + active.content).takeLast(DevicePerformanceProfile.maxUndoHistory)
         )
         _uiState.update { state ->
             state.copy(openTabs = state.openTabs.map { if (it.relativePath == active.relativePath) updated else it })
@@ -523,7 +528,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val nextVal = active.redoStack.last()
         val updated = active.copy(
             content = nextVal,
-            undoStack = (active.undoStack + active.content).takeLast(80),
+            undoStack = (active.undoStack + active.content).takeLast(DevicePerformanceProfile.maxUndoHistory),
             redoStack = active.redoStack.dropLast(1)
         )
         _uiState.update { state ->
@@ -1707,6 +1712,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (_uiState.value.settings.autoSaveOnPreview) saveAllOpenTabs()
             terminalController.ensureDefaultSession(projectId)
+            terminalController.runFirstOpenAptUpgradeIfNeeded(projectId)
             val safeTab = if (initialTab == 1 && !_uiState.value.settings.enableCloudFallbackRunner) 0 else initialTab
             terminalController.setActivePaneTab(safeTab)
             _uiState.update {
@@ -1899,7 +1905,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         val active = _uiState.value.activeTab ?: return
         val updatedTab = active.copy(
             content = value,
-            undoStack = (active.undoStack + active.content).takeLast(80),
+            undoStack = (active.undoStack + active.content).takeLast(DevicePerformanceProfile.maxUndoHistory),
             redoStack = emptyList()
         )
         _uiState.update { state ->
@@ -1975,12 +1981,12 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         customSnippets: List<CodeSnippet>
     ) {
         completionsJob?.cancel()
-        if (text.length > 80_000) {
+        if (text.length > DevicePerformanceProfile.maxDiagnosticsChars) {
             _uiState.update { if (it.completions.isEmpty()) it else it.copy(completions = emptyList()) }
             return
         }
         completionsJob = viewModelScope.launch {
-            delay(85)
+            delay(DevicePerformanceProfile.completionDebounceMs)
             val items = withContext(Dispatchers.Default) {
                 EmmetAndCompletion.getCompletions(
                     text = text,
@@ -1995,12 +2001,12 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun scheduleDiagnostics(code: String, language: CodeLanguage) {
         diagnosticsJob?.cancel()
-        if (code.length > 80_000) {
+        if (code.length > DevicePerformanceProfile.maxDiagnosticsChars) {
             _uiState.update { if (it.diagnostics.isEmpty()) it else it.copy(diagnostics = emptyList()) }
             return
         }
         diagnosticsJob = viewModelScope.launch {
-            delay(380)
+            delay(DevicePerformanceProfile.diagnosticsDebounceMs)
             val issues = withContext(Dispatchers.Default) {
                 EmmetAndCompletion.analyzeDiagnostics(code, language)
             }

@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,7 @@ import com.example.ui.theme.IdeThemes
 import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.viewmodel.TerminalUiState
 
+@Immutable
 data class DrawerWorkspaceSnapshot(
     val drawerTab: DrawerTab,
     val activeProject: ProjectInfo?,

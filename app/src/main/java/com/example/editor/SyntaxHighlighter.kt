@@ -10,6 +10,8 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.data.model.CodeLanguage
 import com.example.ui.theme.SyntaxPalette
+import com.example.util.DevicePerformanceProfile
+import java.util.concurrent.ConcurrentHashMap
 
 class SyntaxHighlightTransformation(
     private val language: CodeLanguage,
@@ -43,9 +45,58 @@ class SyntaxHighlightTransformation(
 
 object SyntaxHighlighter {
 
-    private const val MAX_FULL_HIGHLIGHT_CHARS = 25_000
-    private val keywordRegexCache = mutableMapOf<CodeLanguage, Regex>()
-    private val typeRegexCache = mutableMapOf<CodeLanguage, Regex>()
+    private class PaletteStyles(palette: SyntaxPalette) {
+        val keyword = SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold)
+        val keywordMedium = SpanStyle(color = palette.keyword, fontWeight = FontWeight.Medium)
+        val number = SpanStyle(color = palette.number)
+        val string = SpanStyle(color = palette.string)
+        val stringBg = SpanStyle(color = palette.string, background = palette.surfaceElevated)
+        val attribute = SpanStyle(color = palette.attribute)
+        val attributeMedium = SpanStyle(color = palette.attribute, fontWeight = FontWeight.Medium)
+        val comment = SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic)
+        val tagBold = SpanStyle(color = palette.tag, fontWeight = FontWeight.Bold)
+        val tagSemiBold = SpanStyle(color = palette.tag, fontWeight = FontWeight.SemiBold)
+        val tagMedium = SpanStyle(color = palette.tag, fontWeight = FontWeight.Medium)
+        val accentBold = SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold)
+        val function = SpanStyle(color = palette.function)
+        val functionBold = SpanStyle(color = palette.function, fontWeight = FontWeight.Bold)
+        val functionSemiBold = SpanStyle(color = palette.function, fontWeight = FontWeight.SemiBold)
+        val type = SpanStyle(color = palette.type)
+        val typeSemiBold = SpanStyle(color = palette.type, fontWeight = FontWeight.SemiBold)
+        val diffAdd = SpanStyle(color = palette.diffAddText, background = palette.diffAddBg)
+        val diffDel = SpanStyle(color = palette.diffRemoveText, background = palette.diffRemoveBg)
+        val searchMatch = SpanStyle(
+            background = Color(0x66FBBF24),
+            color = palette.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+    }
+
+    @Volatile
+    private var cachedPaletteRef: SyntaxPalette? = null
+
+    @Volatile
+    private var cachedStyles: PaletteStyles? = null
+
+    private fun stylesFor(palette: SyntaxPalette): PaletteStyles {
+        val existing = cachedStyles
+        if (existing != null && cachedPaletteRef == palette) return existing
+        val created = PaletteStyles(palette)
+        cachedPaletteRef = palette
+        cachedStyles = created
+        return created
+    }
+
+    private val keywordRegexCache = ConcurrentHashMap<CodeLanguage, Regex>()
+    private val typeRegexCache = ConcurrentHashMap<CodeLanguage, Regex>()
+
+    private val TEMPLATE_CODE_LANGS = setOf(
+        CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.VUE, CodeLanguage.SVELTE
+    )
+    private val SKIP_PASCAL_TYPE_LANGS = setOf(
+        CodeLanguage.CSS, CodeLanguage.SCSS, CodeLanguage.SQL,
+        CodeLanguage.DOCKERFILE, CodeLanguage.SHELL
+    )
 
     private val JSON_BOOL_NULL_REGEX = Regex("""\b(true|false|null)\b""")
     private val TOML_BOOL_REGEX = Regex("""\b(true|false)\b""")
@@ -84,6 +135,13 @@ object SyntaxHighlighter {
     private val DIFF_DEL_REGEX = Regex("""(?m)^-.*$""")
     private val DIFF_HUNK_REGEX = Regex("""(?m)^@@.*@@.*$""")
 
+    fun trimMemory() {
+        keywordRegexCache.clear()
+        typeRegexCache.clear()
+        cachedPaletteRef = null
+        cachedStyles = null
+    }
+
     fun highlight(
         code: String,
         language: CodeLanguage,
@@ -92,154 +150,162 @@ object SyntaxHighlighter {
         caseSensitive: Boolean = false
     ): AnnotatedString {
         if (code.isEmpty()) return AnnotatedString("")
-        if (code.length > MAX_FULL_HIGHLIGHT_CHARS && searchQuery.isEmpty()) {
+        val maxChars = DevicePerformanceProfile.maxSyntaxHighlightChars
+        if (code.length > maxChars && searchQuery.isEmpty()) {
             return AnnotatedString(code)
         }
 
+        val styles = stylesFor(palette)
         val builder = AnnotatedString.Builder(code)
 
-        if (code.length <= MAX_FULL_HIGHLIGHT_CHARS) {
+        if (code.length <= maxChars) {
             when (language) {
                 CodeLanguage.JSON -> {
-                    applyRegex(builder, code, JSON_BOOL_NULL_REGEX, SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold))
-                    applyRegex(builder, code, NUMBER_REGEX, SpanStyle(color = palette.number))
-                    applyRegex(builder, code, STRING_REGEX, SpanStyle(color = palette.string))
-                    applyRegex(builder, code, JSON_KEY_REGEX, SpanStyle(color = palette.attribute))
-                    applyRegex(builder, code, LINE_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+                    applyRegex(builder, code, JSON_BOOL_NULL_REGEX, styles.keyword)
+                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
+                    if (code.indexOf('"') >= 0) {
+                        applyRegex(builder, code, STRING_REGEX, styles.string)
+                        applyRegex(builder, code, JSON_KEY_REGEX, styles.attribute)
+                    }
+                    if (code.contains("//")) {
+                        applyRegex(builder, code, LINE_COMMENT_REGEX, styles.comment)
+                    }
                 }
 
                 CodeLanguage.MARKDOWN -> {
-                    applyRegex(builder, code, MD_FENCE_REGEX, SpanStyle(color = palette.string, background = palette.surfaceElevated))
-                    applyRegex(builder, code, MD_HEADING_REGEX, SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold))
-                    applyRegex(builder, code, MD_BOLD_REGEX, SpanStyle(color = palette.tag, fontWeight = FontWeight.Bold))
-                    applyRegex(builder, code, MD_CODE_REGEX, SpanStyle(color = palette.string, background = palette.surfaceElevated))
-                    applyRegex(builder, code, MD_LINK_REGEX, SpanStyle(color = palette.function))
-                    applyRegex(builder, code, MD_QUOTE_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+                    if (code.contains("```")) applyRegex(builder, code, MD_FENCE_REGEX, styles.stringBg)
+                    if (code.indexOf('#') >= 0) applyRegex(builder, code, MD_HEADING_REGEX, styles.accentBold)
+                    if (code.contains("**")) applyRegex(builder, code, MD_BOLD_REGEX, styles.tagBold)
+                    if (code.indexOf('`') >= 0) applyRegex(builder, code, MD_CODE_REGEX, styles.stringBg)
+                    if (code.indexOf('[') >= 0) applyRegex(builder, code, MD_LINK_REGEX, styles.function)
+                    if (code.indexOf('>') >= 0) applyRegex(builder, code, MD_QUOTE_REGEX, styles.comment)
                 }
 
                 CodeLanguage.YAML -> {
-                    applyGroupRegex(builder, code, YAML_KEY_REGEX, 2, SpanStyle(color = palette.attribute, fontWeight = FontWeight.Medium))
-                    applyRegex(builder, code, YAML_BOOL_NULL_REGEX, SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold))
-                    applyRegex(builder, code, NUMBER_REGEX, SpanStyle(color = palette.number))
-                    applyRegex(builder, code, STRING_REGEX, SpanStyle(color = palette.string))
-                    applyRegex(builder, code, HASH_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+                    if (code.indexOf(':') >= 0) applyGroupRegex(builder, code, YAML_KEY_REGEX, 2, styles.attributeMedium)
+                    applyRegex(builder, code, YAML_BOOL_NULL_REGEX, styles.keyword)
+                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
+                    if (hasQuote(code)) applyRegex(builder, code, STRING_REGEX, styles.string)
+                    if (code.indexOf('#') >= 0) applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
                 }
 
                 CodeLanguage.TOML, CodeLanguage.INI -> {
-                    applyRegex(builder, code, TOML_SECTION_REGEX, SpanStyle(color = palette.tag, fontWeight = FontWeight.Bold))
-                    applyGroupRegex(builder, code, KEY_EQUALS_REGEX, 1, SpanStyle(color = palette.attribute))
-                    applyRegex(builder, code, TOML_BOOL_REGEX, SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold))
-                    applyRegex(builder, code, NUMBER_REGEX, SpanStyle(color = palette.number))
-                    applyRegex(builder, code, STRING_REGEX, SpanStyle(color = palette.string))
-                    applyRegex(builder, code, HASH_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+                    if (code.indexOf('[') >= 0) applyRegex(builder, code, TOML_SECTION_REGEX, styles.tagBold)
+                    if (code.indexOf('=') >= 0) applyGroupRegex(builder, code, KEY_EQUALS_REGEX, 1, styles.attribute)
+                    applyRegex(builder, code, TOML_BOOL_REGEX, styles.keyword)
+                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
+                    if (hasQuote(code)) applyRegex(builder, code, STRING_REGEX, styles.string)
+                    if (code.indexOf('#') >= 0) applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
                 }
 
                 CodeLanguage.DIFF -> {
-                    applyRegex(builder, code, DIFF_HUNK_REGEX, SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold))
-                    applyRegex(builder, code, DIFF_ADD_REGEX, SpanStyle(color = palette.diffAddText, background = palette.diffAddBg))
-                    applyRegex(builder, code, DIFF_DEL_REGEX, SpanStyle(color = palette.diffRemoveText, background = palette.diffRemoveBg))
+                    applyRegex(builder, code, DIFF_HUNK_REGEX, styles.accentBold)
+                    applyRegex(builder, code, DIFF_ADD_REGEX, styles.diffAdd)
+                    applyRegex(builder, code, DIFF_DEL_REGEX, styles.diffDel)
                 }
 
                 CodeLanguage.PLAIN_TEXT -> Unit
 
-                else -> highlightWithSpec(builder, code, language, palette)
+                else -> highlightWithSpec(builder, code, language, styles)
             }
         }
 
         if (searchQuery.isNotEmpty()) {
-            val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-            val queryRegex = runCatching { Regex(Regex.escape(searchQuery), options) }.getOrNull()
-            queryRegex?.findAll(code)?.forEach { m ->
-                builder.addStyle(
-                    SpanStyle(
-                        background = Color(0x66FBBF24),
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    m.range.first,
-                    m.range.last + 1
-                )
+            val ignoreCase = !caseSensitive
+            var idx = code.indexOf(searchQuery, 0, ignoreCase = ignoreCase)
+            var hits = 0
+            while (idx >= 0 && hits < 400) {
+                builder.addStyle(styles.searchMatch, idx, idx + searchQuery.length)
+                idx = code.indexOf(searchQuery, idx + searchQuery.length, ignoreCase = ignoreCase)
+                hits++
             }
         }
 
         return builder.toAnnotatedString()
     }
 
+    private fun hasQuote(code: String): Boolean =
+        code.indexOf('"') >= 0 || code.indexOf('\'') >= 0 || code.indexOf('`') >= 0
+
     private fun highlightWithSpec(
         builder: AnnotatedString.Builder,
         code: String,
         language: CodeLanguage,
-        palette: SyntaxPalette
+        styles: PaletteStyles
     ) {
         val spec = LanguageCatalog.specFor(language)
 
         if (spec.supportsCssRules) {
-            applyRegex(builder, code, CSS_SELECTOR_REGEX, SpanStyle(color = palette.tag, fontWeight = FontWeight.Medium))
-            applyGroupRegex(builder, code, CSS_PROPERTY_REGEX, 1, SpanStyle(color = palette.attribute))
-            applyRegex(builder, code, CSS_HEX_COLOR_REGEX, SpanStyle(color = palette.type, fontWeight = FontWeight.SemiBold))
+            applyRegex(builder, code, CSS_SELECTOR_REGEX, styles.tagMedium)
+            if (code.indexOf(':') >= 0) applyGroupRegex(builder, code, CSS_PROPERTY_REGEX, 1, styles.attribute)
+            if (code.indexOf('#') >= 0) applyRegex(builder, code, CSS_HEX_COLOR_REGEX, styles.typeSemiBold)
         }
 
-        if (spec.supportsHtmlTags) {
-            applyRegex(builder, code, HTML_TAG_REGEX, SpanStyle(color = palette.tag, fontWeight = FontWeight.SemiBold))
-            applyGroupRegex(builder, code, HTML_ATTR_REGEX, 1, SpanStyle(color = palette.attribute))
+        if (spec.supportsHtmlTags && code.indexOf('<') >= 0) {
+            applyRegex(builder, code, HTML_TAG_REGEX, styles.tagSemiBold)
+            if (code.indexOf('=') >= 0) applyGroupRegex(builder, code, HTML_ATTR_REGEX, 1, styles.attribute)
         }
 
-        if (language == CodeLanguage.MAKEFILE) {
-            applyGroupRegex(builder, code, MAKE_TARGET_REGEX, 1, SpanStyle(color = palette.function, fontWeight = FontWeight.Bold))
+        if (language == CodeLanguage.MAKEFILE && code.indexOf(':') >= 0) {
+            applyGroupRegex(builder, code, MAKE_TARGET_REGEX, 1, styles.functionBold)
         }
 
-        if (!spec.supportsHtmlTags || language in setOf(CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.VUE, CodeLanguage.SVELTE)) {
-            if (language !in setOf(CodeLanguage.CSS, CodeLanguage.SCSS, CodeLanguage.SQL, CodeLanguage.DOCKERFILE, CodeLanguage.SHELL)) {
-                applyRegex(builder, code, PASCAL_TYPE_REGEX, SpanStyle(color = palette.type))
+        if (!spec.supportsHtmlTags || language in TEMPLATE_CODE_LANGS) {
+            if (language !in SKIP_PASCAL_TYPE_LANGS) {
+                applyRegex(builder, code, PASCAL_TYPE_REGEX, styles.type)
             }
-            applyGroupRegex(builder, code, FUNCTION_CALL_REGEX, 1, SpanStyle(color = palette.function))
+            if (code.indexOf('(') >= 0) {
+                applyGroupRegex(builder, code, FUNCTION_CALL_REGEX, 1, styles.function)
+            }
         }
 
-        if (spec.supportsAnnotations) {
-            applyRegex(builder, code, ANNOTATION_REGEX, SpanStyle(color = palette.attribute, fontWeight = FontWeight.Medium))
+        if (spec.supportsAnnotations && code.indexOf('@') >= 0) {
+            applyRegex(builder, code, ANNOTATION_REGEX, styles.attributeMedium)
         }
 
-        if (spec.supportsDollarVars) {
-            applyRegex(builder, code, DOLLAR_VAR_REGEX, SpanStyle(color = palette.attribute))
+        if (spec.supportsDollarVars && code.indexOf('$') >= 0) {
+            applyRegex(builder, code, DOLLAR_VAR_REGEX, styles.attribute)
         }
 
-        if (spec.supportsRustMacros) {
-            applyRegex(builder, code, RUST_MACRO_REGEX, SpanStyle(color = palette.function, fontWeight = FontWeight.SemiBold))
+        if (spec.supportsRustMacros && code.indexOf('!') >= 0) {
+            applyRegex(builder, code, RUST_MACRO_REGEX, styles.functionSemiBold)
         }
 
-        if (language == CodeLanguage.RUBY || language == CodeLanguage.ELIXIR) {
-            applyRegex(builder, code, RUBY_SYMBOL_REGEX, SpanStyle(color = palette.type))
+        if ((language == CodeLanguage.RUBY || language == CodeLanguage.ELIXIR) && code.indexOf(':') >= 0) {
+            applyRegex(builder, code, RUBY_SYMBOL_REGEX, styles.type)
         }
 
         typeRegexFor(language, spec)?.let { regex ->
-            applyRegex(builder, code, regex, SpanStyle(color = palette.type))
+            applyRegex(builder, code, regex, styles.type)
         }
 
         keywordRegexFor(language, spec)?.let { regex ->
-            applyRegex(builder, code, regex, SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold))
+            applyRegex(builder, code, regex, styles.keyword)
         }
 
-        if (spec.supportsPreprocessor) {
-            applyRegex(builder, code, PREPROCESSOR_REGEX, SpanStyle(color = palette.keyword, fontWeight = FontWeight.Medium))
+        if (spec.supportsPreprocessor && code.indexOf('#') >= 0) {
+            applyRegex(builder, code, PREPROCESSOR_REGEX, styles.keywordMedium)
         }
 
-        applyRegex(builder, code, NUMBER_REGEX, SpanStyle(color = palette.number))
-        applyRegex(builder, code, STRING_REGEX, SpanStyle(color = palette.string))
+        applyRegex(builder, code, NUMBER_REGEX, styles.number)
+        if (hasQuote(code)) {
+            applyRegex(builder, code, STRING_REGEX, styles.string)
+        }
 
-        if (spec.supportsHtmlTags) {
-            applyRegex(builder, code, HTML_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+        if (spec.supportsHtmlTags && code.contains("<!--")) {
+            applyRegex(builder, code, HTML_COMMENT_REGEX, styles.comment)
         }
-        if (spec.supportsBlockComments) {
-            applyRegex(builder, code, BLOCK_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+        if (spec.supportsBlockComments && code.contains("/*")) {
+            applyRegex(builder, code, BLOCK_COMMENT_REGEX, styles.comment)
         }
-        if (spec.supportsSlashComments) {
-            applyRegex(builder, code, LINE_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+        if (spec.supportsSlashComments && code.contains("//")) {
+            applyRegex(builder, code, LINE_COMMENT_REGEX, styles.comment)
         }
-        if (spec.supportsHashComments) {
-            applyRegex(builder, code, HASH_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+        if (spec.supportsHashComments && code.indexOf('#') >= 0) {
+            applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
         }
-        if (spec.supportsDashComments) {
-            applyRegex(builder, code, DASH_COMMENT_REGEX, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
+        if (spec.supportsDashComments && code.contains("--")) {
+            applyRegex(builder, code, DASH_COMMENT_REGEX, styles.comment)
         }
     }
 

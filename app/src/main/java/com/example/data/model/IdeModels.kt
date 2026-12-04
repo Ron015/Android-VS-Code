@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.input.TextFieldValue
 
 enum class CodeLanguage(
@@ -143,6 +144,7 @@ enum class ProjectTemplate(
     BLANK("blank", "Blank Project", "Minimal empty index.html ready from scratch", "EMPTY", "index.html")
 }
 
+@Immutable
 data class ProjectInfo(
     val id: String,
     val name: String,
@@ -155,6 +157,7 @@ data class ProjectInfo(
     val remoteUrl: String = ""
 )
 
+@Immutable
 data class FileNode(
     val name: String,
     val relativePath: String,
@@ -167,6 +170,15 @@ data class FileNode(
     val gitStatus: GitFileStatus? = null
 )
 
+@Immutable
+data class OpenTabHeader(
+    val relativePath: String,
+    val name: String,
+    val language: CodeLanguage,
+    val isDirty: Boolean
+)
+
+@Immutable
 data class OpenTab(
     val relativePath: String,
     val name: String,
@@ -177,8 +189,16 @@ data class OpenTab(
     val redoStack: List<TextFieldValue> = emptyList()
 ) {
     val isDirty: Boolean get() = content.text != savedContent
+
+    fun toHeader(): OpenTabHeader = OpenTabHeader(
+        relativePath = relativePath,
+        name = name,
+        language = language,
+        isDirty = isDirty
+    )
 }
 
+@Immutable
 data class SearchMatch(
     val relativePath: String,
     val fileName: String,
@@ -188,12 +208,14 @@ data class SearchMatch(
     val matchEnd: Int
 )
 
+@Immutable
 data class DiagnosticIssue(
     val line: Int,
     val message: String,
     val isError: Boolean
 )
 
+@Immutable
 data class ConsoleEntry(
     val id: Long,
     val level: ConsoleLevel,
@@ -201,6 +223,7 @@ data class ConsoleEntry(
     val timestamp: String
 )
 
+@Immutable
 data class CodeSnippet(
     val id: String,
     val prefix: String,
@@ -210,6 +233,7 @@ data class CodeSnippet(
     val isCustom: Boolean = false
 )
 
+@Immutable
 data class CompletionItem(
     val label: String,
     val insertText: String,
@@ -384,6 +408,7 @@ data class DiffLine(
     val content: String
 )
 
+@Immutable
 data class GitRepoState(
     val isInitialized: Boolean = false,
     val currentBranch: String = "main",
@@ -397,6 +422,7 @@ data class GitRepoState(
     val lastSyncMessage: String? = null
 )
 
+@Immutable
 data class EditorSettings(
     val theme: EditorThemeId = EditorThemeId.SPCK_DARK,
     val fontChoice: EditorFontChoice = EditorFontChoice.JETBRAINS_MONO,
@@ -418,6 +444,7 @@ data class EditorSettings(
     val customRunnerUrl: String = ""
 )
 
+@Immutable
 data class TermuxSessionMeta(
     val id: String,
     val title: String,

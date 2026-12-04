@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.theme.LocalSyntaxPalette
+import com.example.util.DevicePerformanceProfile
 import com.termux.x11.LorieView
 import com.termux.x11.TermuxX11Manager
 import com.termux.x11.X11KeySymMapper
@@ -471,6 +472,7 @@ fun TermuxX11DisplayScreen(
             AndroidView(
                 factory = { ctx ->
                     LorieView(ctx).also { view ->
+                        view.setFrameIntervalMs(if (DevicePerformanceProfile.isLowEndDevice) 33L else 16L)
                         view.setTouchMode(touchMode)
                         view.setAutoFitDisplaySize(autoFit)
                         view.attachDisplay(activeEngine)
