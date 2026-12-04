@@ -22,15 +22,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.Commit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Difference
@@ -50,7 +50,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -195,7 +194,7 @@ fun GitHubHubScreen(
                 .padding(padding)
         ) {
             if (hubState.isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = palette.accent)
+                FlatLoadingBar(color = palette.accent)
             }
 
             // Scrollable 7-Tab Bar
@@ -331,7 +330,7 @@ fun GitHubHubScreen(
                                     enabled = parsedRemote != null,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.CallSplit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Fork Remote")
                                 }
@@ -622,7 +621,7 @@ fun GitHubHubScreen(
                                         Text("@${issue.author} • ${issue.commentsCount} comments", style = MaterialTheme.typography.labelSmall, color = palette.gutterText)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             OutlinedButton(onClick = { commentTargetIssue = issue }, modifier = Modifier.height(32.dp)) {
-                                                Icon(Icons.Rounded.Comment, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = null, modifier = Modifier.size(14.dp))
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("Comment", style = MaterialTheme.typography.labelSmall)
                                             }

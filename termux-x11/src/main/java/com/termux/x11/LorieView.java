@@ -366,14 +366,24 @@ public class LorieView extends SurfaceView implements SurfaceHolder.Callback, X1
         }
     }
 
+    @SuppressWarnings("deprecation")
+    @Nullable
+    private static String extractLegacyMultipleChars(@NonNull KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+            return event.getCharacters();
+        }
+        return null;
+    }
+
     public boolean handleAndroidKeyEvent(KeyEvent event) {
         X11ServerEngine eng = engine;
         if (eng == null) return false;
-        int action = event.getAction();
-        if (action == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null) {
-            sendText(event.getCharacters());
+        String multiChars = extractLegacyMultipleChars(event);
+        if (multiChars != null) {
+            sendText(multiChars);
             return true;
         }
+        int action = event.getAction();
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
         boolean down = action == KeyEvent.ACTION_DOWN;
         int unicode = event.getUnicodeChar();

@@ -40,8 +40,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
@@ -574,7 +574,7 @@ private fun FilesExplorerPanel(
             }
             Row {
                 IconButton(onClick = onNewFile, modifier = Modifier.size(34.dp).testTag("explorer_new_file")) {
-                    Icon(Icons.Rounded.NoteAdd, contentDescription = "New File", tint = palette.accent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "New File", tint = palette.accent, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onNewFolder, modifier = Modifier.size(34.dp).testTag("explorer_new_folder")) {
                     Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder", tint = palette.accent, modifier = Modifier.size(18.dp))

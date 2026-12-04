@@ -53,6 +53,7 @@ public class RunCommandService extends Service {
         runStartForeground();
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Logger.logDebug(LOG_TAG, "onStartCommand");
@@ -247,10 +248,11 @@ public class RunCommandService extends Service {
 
     private void runStopForeground() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            stopForeground(true);
+            stopForeground(STOP_FOREGROUND_REMOVE);
         }
     }
 
+    @SuppressWarnings("deprecation")
     private Notification buildNotification() {
         // Build the notification
         Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,

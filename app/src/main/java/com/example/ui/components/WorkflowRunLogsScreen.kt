@@ -40,12 +40,10 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -205,7 +203,7 @@ fun WorkflowRunLogsScreen(
                 .navigationBarsPadding()
         ) {
             if (isLoadingJobs || isLogLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = palette.accent)
+                FlatLoadingBar(color = palette.accent)
             }
 
             if (!errorMessage.isNullOrBlank()) {
@@ -379,8 +377,8 @@ fun WorkflowRunLogsScreen(
             when {
                 isLoadingJobs && jobs.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlatBusyTag(text = "LOADING", color = palette.accent)
                             Text("Loading workflow jobs...", style = MaterialTheme.typography.bodySmall, color = palette.gutterText)
                         }
                     }
@@ -396,9 +394,9 @@ fun WorkflowRunLogsScreen(
                 }
                 isLogLoading && rawLogText == null -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp)
-                            Text("Downloading logs for '${selectedJob?.name}'...", style = MaterialTheme.typography.bodySmall, color = palette.gutterText)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlatBusyTag(text = "DOWNLOADING", color = palette.accent)
+                            Text("Downloading logs for '${selectedJob.name}'...", style = MaterialTheme.typography.bodySmall, color = palette.gutterText)
                         }
                     }
                 }

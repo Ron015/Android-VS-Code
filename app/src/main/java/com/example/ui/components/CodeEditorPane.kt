@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +35,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -45,19 +42,15 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.KeyboardTab
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,20 +66,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.model.CodeLanguage
 import com.example.data.model.CompletionItem
 import com.example.data.model.DiagnosticIssue
@@ -124,16 +112,15 @@ fun OpenTabsBar(
             items(tabs, key = { it.relativePath }) { tab ->
                 val isActive = tab.relativePath == activeTabPath
                 val badgeColor = IdeThemes.languageBadgeColor(tab.language)
+                val tabShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
                 Row(
                     modifier = Modifier
                         .height(38.dp)
                         .padding(horizontal = 2.dp)
-                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                        .background(if (isActive) palette.editorBg else Color.Transparent)
-                        .border(
-                            width = if (isActive) 1.dp else 0.dp,
-                            color = if (isActive) palette.borderSubtle else Color.Transparent,
-                            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                        .background(if (isActive) palette.editorBg else Color.Transparent, tabShape)
+                        .then(
+                            if (isActive) Modifier.border(1.dp, palette.borderSubtle, tabShape)
+                            else Modifier
                         )
                         .clickable { onSelectTab(tab.relativePath) }
                         .padding(start = 10.dp, end = 4.dp)
@@ -144,8 +131,7 @@ fun OpenTabsBar(
                     Box(
                         modifier = Modifier
                             .size(8.dp)
-                            .clip(CircleShape)
-                            .background(badgeColor)
+                            .background(badgeColor, CircleShape)
                     )
                     Text(
                         text = tab.name,
@@ -159,14 +145,12 @@ fun OpenTabsBar(
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
-                                .clip(CircleShape)
-                                .background(palette.accent)
+                                .background(palette.accent, CircleShape)
                         )
                     }
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(CircleShape)
                             .clickable { onCloseTab(tab.relativePath) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -463,8 +447,7 @@ fun CodeEditorPane(
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.surfaceChrome)
+                            .background(palette.surfaceChrome, RoundedCornerShape(8.dp))
                             .border(1.dp, kindColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                             .clickable { onApplyCompletion(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -472,13 +455,16 @@ fun CodeEditorPane(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(color = kindColor.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .background(kindColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
                             Text(
                                 text = item.kind,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = kindColor,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         Column {
@@ -566,6 +552,9 @@ private fun TouchExtraKeyboardRow(
         )
     }
 
+    val tabSpaces = remember(tabSize) { " ".repeat(tabSize) }
+    val keyShape = remember { RoundedCornerShape(6.dp) }
+
     HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)
     Row(
         modifier = Modifier
@@ -578,49 +567,57 @@ private fun TouchExtraKeyboardRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         AccessoryIconKey(
-            icon = Icons.Rounded.KeyboardTab,
+            icon = Icons.AutoMirrored.Rounded.KeyboardTab,
             description = "Tab indent",
             tint = palette.accent,
-            onClick = { onInsertSymbol(" ".repeat(tabSize), 0) }
+            shape = keyShape,
+            onClick = { onInsertSymbol(tabSpaces, 0) }
         )
         AccessoryTextKey(
             label = "⚡",
             tint = palette.runGreen,
             tag = "key_emmet",
+            shape = keyShape,
             onClick = onEmmetExpand
         )
         AccessoryIconKey(
-            icon = Icons.Rounded.KeyboardArrowLeft,
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             description = "Cursor left",
+            shape = keyShape,
             onClick = { onMoveCursor(-1) }
         )
         AccessoryIconKey(
-            icon = Icons.Rounded.KeyboardArrowRight,
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             description = "Cursor right",
+            shape = keyShape,
             onClick = { onMoveCursor(1) }
         )
         symbols.forEach { (sym, backOffset) ->
             AccessoryTextKey(
                 label = sym,
+                shape = keyShape,
                 onClick = { onInsertSymbol(sym, backOffset) }
             )
         }
-        AccessoryTextKey(label = "//", tint = palette.accent, onClick = onToggleComment)
+        AccessoryTextKey(label = "//", tint = palette.accent, shape = keyShape, onClick = onToggleComment)
         AccessoryIconKey(
             icon = Icons.Rounded.ContentCopy,
             description = "Duplicate line",
+            shape = keyShape,
             onClick = onDuplicateLine
         )
         AccessoryIconKey(
             icon = Icons.Rounded.AutoFixHigh,
             description = "Format code",
             tint = palette.accent,
+            shape = keyShape,
             onClick = onFormatCode
         )
         AccessoryIconKey(
             icon = Icons.Rounded.Save,
             description = "Save file",
             tint = palette.runGreen,
+            shape = keyShape,
             onClick = onSave
         )
     }
@@ -631,6 +628,7 @@ private fun AccessoryTextKey(
     label: String,
     tint: Color? = null,
     tag: String? = null,
+    shape: RoundedCornerShape = RoundedCornerShape(6.dp),
     onClick: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
@@ -638,8 +636,7 @@ private fun AccessoryTextKey(
         modifier = Modifier
             .height(34.dp)
             .widthIn(min = 36.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(palette.surfaceElevated)
+            .background(palette.surfaceElevated, shape)
             .clickable(onClick = onClick)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(horizontal = 8.dp),
@@ -659,14 +656,14 @@ private fun AccessoryIconKey(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     tint: Color? = null,
+    shape: RoundedCornerShape = RoundedCornerShape(6.dp),
     onClick: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
     Box(
         modifier = Modifier
             .size(36.dp, 34.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(palette.surfaceElevated)
+            .background(palette.surfaceElevated, shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -736,7 +733,6 @@ private fun EditorStatusFooter(
             Box {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
                         .clickable { showLangMenu = true }
                         .padding(horizontal = 4.dp)
                         .testTag("status_language_picker_btn"),
@@ -828,23 +824,25 @@ private fun LanguagePickerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .background(
+                                    if (selected) palette.accent.copy(alpha = 0.14f) else Color.Transparent,
+                                    RoundedCornerShape(8.dp)
+                                )
                                 .clickable { onSelect(lang) }
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                color = badgeColor.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .background(badgeColor.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = lang.shortBadge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = badgeColor,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -910,28 +908,31 @@ private fun FindReplaceBar(
                     .weight(1f)
                     .testTag("find_input")
             )
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (caseSensitive) palette.accent else palette.surfaceChrome,
-                modifier = Modifier.clickable(onClick = onToggleCase)
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (caseSensitive) palette.accent else palette.surfaceChrome,
+                        RoundedCornerShape(6.dp)
+                    )
+                    .clickable(onClick = onToggleCase)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "Aa",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (caseSensitive) Color.Black else palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    color = if (caseSensitive) Color.Black else palette.textPrimary
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = palette.surfaceChrome,
-                modifier = Modifier.clickable(onClick = onFindNext)
+            Box(
+                modifier = Modifier
+                    .background(palette.surfaceChrome, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onFindNext)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "Next",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    color = palette.textPrimary
                 )
             }
             IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
@@ -952,28 +953,28 @@ private fun FindReplaceBar(
                     .weight(1f)
                     .testTag("replace_input")
             )
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = palette.surfaceChrome,
-                modifier = Modifier.clickable(onClick = onReplaceOne)
+            Box(
+                modifier = Modifier
+                    .background(palette.surfaceChrome, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onReplaceOne)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "Replace",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.accent,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    color = palette.accent
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = palette.surfaceChrome,
-                modifier = Modifier.clickable(onClick = onReplaceAll)
+            Box(
+                modifier = Modifier
+                    .background(palette.surfaceChrome, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onReplaceAll)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = "All",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.runGreen,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    color = palette.runGreen
                 )
             }
         }
@@ -989,12 +990,12 @@ fun CompactIdeInput(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSyntaxPalette.current
+    val inputShape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
             .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(palette.surfaceChrome)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
+            .background(palette.surfaceChrome, inputShape)
+            .border(1.dp, palette.borderSubtle, inputShape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1035,41 +1036,40 @@ private fun EmptyWorkspaceHero(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
+        val cardShape = RoundedCornerShape(16.dp)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
-                .height(180.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+                .background(palette.surfaceChrome, cardShape)
+                .border(1.dp, palette.borderSubtle, cardShape)
+                .padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_workspace_hero_1796222328192),
-                contentDescription = "RonIDE workspace artwork",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, palette.editorBg.copy(alpha = 0.85f))
-                        )
-                    )
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .size(48.dp)
+                    .background(palette.accent.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Code, contentDescription = null, tint = palette.accent)
+                Icon(
+                    imageVector = Icons.Rounded.Code,
+                    contentDescription = "RonIDE",
+                    tint = palette.accent,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "RonIDE",
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary
+                )
+                Text(
+                    text = "Code Editor, Git, Termux & X11 Workspace",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.gutterText
                 )
             }
         }

@@ -38,6 +38,7 @@ public final class HelpActivity extends Activity {
         mWebView.clearCache(true);
 
         mWebView.setWebViewClient(new WebViewClient() {
+            @SuppressWarnings("deprecation")
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 if (url.equals(TermuxConstants.TERMUX_WIKI_URL) || url.startsWith(TermuxConstants.TERMUX_WIKI_URL + "/")) {
@@ -64,6 +65,7 @@ public final class HelpActivity extends Activity {
         mWebView.loadUrl(TermuxConstants.TERMUX_WIKI_URL);
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
         if (mWebView.canGoBack()) {

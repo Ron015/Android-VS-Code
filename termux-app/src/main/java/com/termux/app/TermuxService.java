@@ -15,6 +15,7 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.widget.ArrayAdapter;
@@ -73,7 +74,7 @@ public final class TermuxService extends Service implements TermuxTask.TermuxTas
 
     private final IBinder mBinder = new LocalBinder();
 
-    private final Handler mHandler = new Handler();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
 
     /**
      * The foreground TermuxSessions which this service manages.
@@ -209,7 +210,7 @@ public final class TermuxService extends Service implements TermuxTask.TermuxTas
 
     /** Make service leave foreground mode. */
     private void runStopForeground() {
-        stopForeground(true);
+        stopForeground(STOP_FOREGROUND_REMOVE);
     }
 
     /** Request to stop service. */
@@ -294,6 +295,7 @@ public final class TermuxService extends Service implements TermuxTask.TermuxTas
 
 
     /** Process action to acquire Power and Wi-Fi WakeLocks. */
+    @SuppressWarnings("deprecation")
     @SuppressLint({"WakelockTimeout", "BatteryLife"})
     private void actionAcquireWakeLock() {
         if (mWakeLock != null) {
@@ -359,6 +361,7 @@ public final class TermuxService extends Service implements TermuxTask.TermuxTas
 
     /** Process {@link TERMUX_SERVICE#ACTION_SERVICE_EXECUTE} intent to execute a shell command in
      * a foreground TermuxSession or in a background TermuxTask. */
+    @SuppressWarnings("deprecation")
     private void actionServiceExecute(Intent intent) {
         if (intent == null) {
             Logger.logError(LOG_TAG, "Ignoring null intent to actionServiceExecute");
@@ -714,6 +717,7 @@ public final class TermuxService extends Service implements TermuxTask.TermuxTas
 
 
 
+    @SuppressWarnings("deprecation")
     private Notification buildNotification() {
         Resources res = getResources();
 

@@ -15,7 +15,7 @@ android {
   defaultConfig {
     applicationId = "com.ron.ide"
     minSdk = 24
-    targetSdk = 36
+    targetSdk = 28
     versionCode = 1
     versionName = "1.0"
 
@@ -79,6 +79,7 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = true
+      keepDebugSymbols.add("**/*.so")
     }
   }
 }

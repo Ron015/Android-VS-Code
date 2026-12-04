@@ -204,6 +204,7 @@ public class PackageUtils {
      * @param context The {@link Context} for the package.
      * @return Returns the {@code versionCode}. This will be {@code null} if an exception is raised.
      */
+    @SuppressWarnings("deprecation")
     @Nullable
     public static Integer getVersionCodeForPackage(@NonNull final Context context) {
         try {
@@ -234,6 +235,7 @@ public class PackageUtils {
      * @param context The {@link Context} for the package.
      * @return Returns the {@code SHA-256 digest}. This will be {@code null} if an exception is raised.
      */
+    @SuppressWarnings("deprecation")
     @Nullable
     public static String getSigningCertificateSHA256DigestForPackage(@NonNull final Context context) {
         try {

@@ -52,6 +52,7 @@ public class TermuxFileReceiverActivity extends Activity {
             || Pattern.matches("magnet:\\?xt=urn:btih:.*?", sharedText);
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     protected void onResume() {
         super.onResume();

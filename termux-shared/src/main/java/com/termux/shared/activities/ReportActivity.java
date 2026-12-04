@@ -133,7 +133,7 @@ public class ReportActivity extends AppCompatActivity {
                 }
             }
         } else {
-            mReportInfo = (ReportInfo) mBundle.getSerializable(EXTRA_REPORT_INFO_OBJECT);
+            mReportInfo = getLegacyReportInfo(mBundle);
         }
 
         if (mReportInfo == null) {
@@ -199,6 +199,12 @@ public class ReportActivity extends AppCompatActivity {
         return true;
     }
 
+    @SuppressWarnings("deprecation")
+    private static ReportInfo getLegacyReportInfo(Bundle bundle) {
+        return (ReportInfo) bundle.getSerializable(EXTRA_REPORT_INFO_OBJECT);
+    }
+
+    @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
         // Remove activity from recents menu on back button press

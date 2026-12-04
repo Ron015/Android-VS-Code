@@ -3,14 +3,13 @@ package com.example.editor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.data.model.CodeLanguage
 import com.example.ui.theme.SyntaxPalette
 import com.example.util.DevicePerformanceProfile
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 class SyntaxHighlightTransformation(
@@ -43,40 +42,55 @@ class SyntaxHighlightTransformation(
     }
 }
 
+/**
+ * Ultra-fast single-pass O(n) syntax highlighter using color-only SpanStyles.
+ *
+ * Performance properties:
+ * - Zero regex passes on the UI thread during typing (1 linear character scan).
+ * - Color-only spans (no Bold/Italic typeface switching) keep the entire code buffer
+ *   in a single Skia/HWUI monospace glyph atlas with minimal GPU texture work.
+ * - Hard span cap prevents MultiParagraph layout stalls on large source files.
+ */
 object SyntaxHighlighter {
 
     private class PaletteStyles(palette: SyntaxPalette) {
-        val keyword = SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold)
-        val keywordMedium = SpanStyle(color = palette.keyword, fontWeight = FontWeight.Medium)
+        val keyword = SpanStyle(color = palette.keyword)
         val number = SpanStyle(color = palette.number)
         val string = SpanStyle(color = palette.string)
-        val stringBg = SpanStyle(color = palette.string, background = palette.surfaceElevated)
         val attribute = SpanStyle(color = palette.attribute)
-        val attributeMedium = SpanStyle(color = palette.attribute, fontWeight = FontWeight.Medium)
-        val comment = SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic)
-        val tagBold = SpanStyle(color = palette.tag, fontWeight = FontWeight.Bold)
-        val tagSemiBold = SpanStyle(color = palette.tag, fontWeight = FontWeight.SemiBold)
-        val tagMedium = SpanStyle(color = palette.tag, fontWeight = FontWeight.Medium)
-        val accentBold = SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold)
+        val comment = SpanStyle(color = palette.comment)
+        val tag = SpanStyle(color = palette.tag)
+        val accent = SpanStyle(color = palette.accent)
         val function = SpanStyle(color = palette.function)
-        val functionBold = SpanStyle(color = palette.function, fontWeight = FontWeight.Bold)
-        val functionSemiBold = SpanStyle(color = palette.function, fontWeight = FontWeight.SemiBold)
         val type = SpanStyle(color = palette.type)
-        val typeSemiBold = SpanStyle(color = palette.type, fontWeight = FontWeight.SemiBold)
         val diffAdd = SpanStyle(color = palette.diffAddText, background = palette.diffAddBg)
         val diffDel = SpanStyle(color = palette.diffRemoveText, background = palette.diffRemoveBg)
-        val searchMatch = SpanStyle(
-            background = Color(0x66FBBF24),
-            color = palette.textPrimary,
-            fontWeight = FontWeight.Bold
-        )
+        val searchMatch = SpanStyle(background = Color(0x66FBBF24), color = palette.textPrimary)
     }
+
+    private class FastLanguageTables(
+        val keywords: Set<String>,
+        val types: Set<String>,
+        val caseInsensitive: Boolean
+    )
 
     @Volatile
     private var cachedPaletteRef: SyntaxPalette? = null
 
     @Volatile
     private var cachedStyles: PaletteStyles? = null
+
+    private val langTableCache = ConcurrentHashMap<CodeLanguage, FastLanguageTables>()
+
+    private val TEMPLATE_CODE_LANGS = setOf(
+        CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.VUE, CodeLanguage.SVELTE
+    )
+    private val SKIP_PASCAL_TYPE_LANGS = setOf(
+        CodeLanguage.CSS, CodeLanguage.SCSS, CodeLanguage.SQL,
+        CodeLanguage.DOCKERFILE, CodeLanguage.SHELL
+    )
+    private val JSON_KEYWORDS = setOf("true", "false", "null")
+    private val YAML_KEYWORDS = setOf("true", "false", "yes", "no", "null", "TRUE", "FALSE", "NULL")
 
     private fun stylesFor(palette: SyntaxPalette): PaletteStyles {
         val existing = cachedStyles
@@ -87,57 +101,26 @@ object SyntaxHighlighter {
         return created
     }
 
-    private val keywordRegexCache = ConcurrentHashMap<CodeLanguage, Regex>()
-    private val typeRegexCache = ConcurrentHashMap<CodeLanguage, Regex>()
-
-    private val TEMPLATE_CODE_LANGS = setOf(
-        CodeLanguage.JSX, CodeLanguage.TSX, CodeLanguage.VUE, CodeLanguage.SVELTE
-    )
-    private val SKIP_PASCAL_TYPE_LANGS = setOf(
-        CodeLanguage.CSS, CodeLanguage.SCSS, CodeLanguage.SQL,
-        CodeLanguage.DOCKERFILE, CodeLanguage.SHELL
-    )
-
-    private val JSON_BOOL_NULL_REGEX = Regex("""\b(true|false|null)\b""")
-    private val TOML_BOOL_REGEX = Regex("""\b(true|false)\b""")
-    private val STRING_REGEX = Regex(""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`""")
-    private val NUMBER_REGEX = Regex("""\b0x[0-9a-fA-F_]+\b|\b0b[01_]+\b|\b\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?(?:px|rem|em|vh|vw|%|ms|s|deg|f|L|u|ul|ull)?\b""")
-    private val LINE_COMMENT_REGEX = Regex("""//[^\n]*""")
-    private val HASH_COMMENT_REGEX = Regex("""#[^\n]*""")
-    private val DASH_COMMENT_REGEX = Regex("""--[^\n]*""")
-    private val BLOCK_COMMENT_REGEX = Regex("""/\*[^*]*\*+(?:[^/*][^*]*\*+)*/""")
-    private val HTML_COMMENT_REGEX = Regex("""<!--[\s\S]*?-->""")
-    private val HTML_TAG_REGEX = Regex("""</?[a-zA-Z][a-zA-Z0-9:._-]*""")
-    private val HTML_ATTR_REGEX = Regex("""\s([@:#]?[a-zA-Z_][a-zA-Z0-9:._-]*)(?=\s*=)""")
-    private val CSS_PROPERTY_REGEX = Regex("""(?m)^\s*([a-zA-Z-]+)(?=\s*:)""")
-    private val CSS_SELECTOR_REGEX = Regex("""([.#][a-zA-Z_-][a-zA-Z0-9_-]*|:[a-zA-Z-]+|@[a-zA-Z-]+)""")
-    private val CSS_HEX_COLOR_REGEX = Regex("""#[0-9a-fA-F]{3,8}\b""")
-    private val FUNCTION_CALL_REGEX = Regex("""\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\s*\()""")
-    private val PASCAL_TYPE_REGEX = Regex("""\b([A-Z][a-zA-Z0-9_]*)\b""")
-    private val ANNOTATION_REGEX = Regex("""@[a-zA-Z_][a-zA-Z0-9_.]*""")
-    private val PREPROCESSOR_REGEX = Regex("""(?m)^\s*#\s*[a-zA-Z_]+\b[^\n]*""")
-    private val DOLLAR_VAR_REGEX = Regex("""\$\{?[a-zA-Z_][a-zA-Z0-9_]*\}?""")
-    private val RUST_MACRO_REGEX = Regex("""\b[a-zA-Z_][a-zA-Z0-9_]*!""")
-    private val RUBY_SYMBOL_REGEX = Regex("""(?<!:):[a-zA-Z_][a-zA-Z0-9_]*""")
-    private val JSON_KEY_REGEX = Regex(""""(?:\\.|[^"\\\n])*"(?=\s*:)""")
-    private val YAML_KEY_REGEX = Regex("""(?m)^(\s*-?\s*)([a-zA-Z0-9_.-]+)(?=\s*:)""")
-    private val YAML_BOOL_NULL_REGEX = Regex("""\b(true|false|yes|no|null|~)\b""", RegexOption.IGNORE_CASE)
-    private val TOML_SECTION_REGEX = Regex("""(?m)^\s*\[{1,2}[^\]]+\]{1,2}""")
-    private val KEY_EQUALS_REGEX = Regex("""(?m)^\s*([a-zA-Z0-9_.-]+)(?=\s*=)""")
-    private val MAKE_TARGET_REGEX = Regex("""(?m)^([a-zA-Z0-9_.-]+)(?=\s*:)""")
-    private val MD_HEADING_REGEX = Regex("""(?m)^#{1,6}\s+.*$""")
-    private val MD_CODE_REGEX = Regex("""`[^`\n]+`""")
-    private val MD_FENCE_REGEX = Regex("""(?s)```[^\n]*\n[\s\S]*?```""")
-    private val MD_BOLD_REGEX = Regex("""\*\*[^*\n]+\*\*""")
-    private val MD_LINK_REGEX = Regex("""\[[^\]]+\]\([^)]+\)""")
-    private val MD_QUOTE_REGEX = Regex("""(?m)^>\s+.*$""")
-    private val DIFF_ADD_REGEX = Regex("""(?m)^\+.*$""")
-    private val DIFF_DEL_REGEX = Regex("""(?m)^-.*$""")
-    private val DIFF_HUNK_REGEX = Regex("""(?m)^@@.*@@.*$""")
+    private fun tablesFor(language: CodeLanguage, spec: LanguageSyntaxSpec): FastLanguageTables {
+        return langTableCache.getOrPut(language) {
+            if (spec.caseInsensitiveKeywords) {
+                FastLanguageTables(
+                    keywords = spec.keywords.mapTo(HashSet(spec.keywords.size)) { it.lowercase(Locale.US) },
+                    types = spec.builtInTypes.mapTo(HashSet(spec.builtInTypes.size)) { it.lowercase(Locale.US) },
+                    caseInsensitive = true
+                )
+            } else {
+                FastLanguageTables(
+                    keywords = HashSet(spec.keywords),
+                    types = HashSet(spec.builtInTypes),
+                    caseInsensitive = false
+                )
+            }
+        }
+    }
 
     fun trimMemory() {
-        keywordRegexCache.clear()
-        typeRegexCache.clear()
+        langTableCache.clear()
         cachedPaletteRef = null
         cachedStyles = null
     }
@@ -157,56 +140,17 @@ object SyntaxHighlighter {
 
         val styles = stylesFor(palette)
         val builder = AnnotatedString.Builder(code)
+        val maxSpans = if (DevicePerformanceProfile.isLowEndDevice) 1100 else 2200
 
         if (code.length <= maxChars) {
             when (language) {
-                CodeLanguage.JSON -> {
-                    applyRegex(builder, code, JSON_BOOL_NULL_REGEX, styles.keyword)
-                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
-                    if (code.indexOf('"') >= 0) {
-                        applyRegex(builder, code, STRING_REGEX, styles.string)
-                        applyRegex(builder, code, JSON_KEY_REGEX, styles.attribute)
-                    }
-                    if (code.contains("//")) {
-                        applyRegex(builder, code, LINE_COMMENT_REGEX, styles.comment)
-                    }
-                }
-
-                CodeLanguage.MARKDOWN -> {
-                    if (code.contains("```")) applyRegex(builder, code, MD_FENCE_REGEX, styles.stringBg)
-                    if (code.indexOf('#') >= 0) applyRegex(builder, code, MD_HEADING_REGEX, styles.accentBold)
-                    if (code.contains("**")) applyRegex(builder, code, MD_BOLD_REGEX, styles.tagBold)
-                    if (code.indexOf('`') >= 0) applyRegex(builder, code, MD_CODE_REGEX, styles.stringBg)
-                    if (code.indexOf('[') >= 0) applyRegex(builder, code, MD_LINK_REGEX, styles.function)
-                    if (code.indexOf('>') >= 0) applyRegex(builder, code, MD_QUOTE_REGEX, styles.comment)
-                }
-
-                CodeLanguage.YAML -> {
-                    if (code.indexOf(':') >= 0) applyGroupRegex(builder, code, YAML_KEY_REGEX, 2, styles.attributeMedium)
-                    applyRegex(builder, code, YAML_BOOL_NULL_REGEX, styles.keyword)
-                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
-                    if (hasQuote(code)) applyRegex(builder, code, STRING_REGEX, styles.string)
-                    if (code.indexOf('#') >= 0) applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
-                }
-
-                CodeLanguage.TOML, CodeLanguage.INI -> {
-                    if (code.indexOf('[') >= 0) applyRegex(builder, code, TOML_SECTION_REGEX, styles.tagBold)
-                    if (code.indexOf('=') >= 0) applyGroupRegex(builder, code, KEY_EQUALS_REGEX, 1, styles.attribute)
-                    applyRegex(builder, code, TOML_BOOL_REGEX, styles.keyword)
-                    applyRegex(builder, code, NUMBER_REGEX, styles.number)
-                    if (hasQuote(code)) applyRegex(builder, code, STRING_REGEX, styles.string)
-                    if (code.indexOf('#') >= 0) applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
-                }
-
-                CodeLanguage.DIFF -> {
-                    applyRegex(builder, code, DIFF_HUNK_REGEX, styles.accentBold)
-                    applyRegex(builder, code, DIFF_ADD_REGEX, styles.diffAdd)
-                    applyRegex(builder, code, DIFF_DEL_REGEX, styles.diffDel)
-                }
-
                 CodeLanguage.PLAIN_TEXT -> Unit
-
-                else -> highlightWithSpec(builder, code, language, styles)
+                CodeLanguage.DIFF -> highlightDiff(builder, code, styles, maxSpans)
+                CodeLanguage.MARKDOWN -> highlightMarkdown(builder, code, styles, maxSpans)
+                CodeLanguage.JSON -> highlightJson(builder, code, styles, maxSpans)
+                CodeLanguage.YAML -> highlightYaml(builder, code, styles, maxSpans)
+                CodeLanguage.TOML, CodeLanguage.INI -> highlightIniToml(builder, code, styles, maxSpans)
+                else -> highlightCodeSinglePass(builder, code, language, styles, maxSpans)
             }
         }
 
@@ -214,7 +158,7 @@ object SyntaxHighlighter {
             val ignoreCase = !caseSensitive
             var idx = code.indexOf(searchQuery, 0, ignoreCase = ignoreCase)
             var hits = 0
-            while (idx >= 0 && hits < 400) {
+            while (idx >= 0 && hits < 300) {
                 builder.addStyle(styles.searchMatch, idx, idx + searchQuery.length)
                 idx = code.indexOf(searchQuery, idx + searchQuery.length, ignoreCase = ignoreCase)
                 hits++
@@ -224,138 +168,522 @@ object SyntaxHighlighter {
         return builder.toAnnotatedString()
     }
 
-    private fun hasQuote(code: String): Boolean =
-        code.indexOf('"') >= 0 || code.indexOf('\'') >= 0 || code.indexOf('`') >= 0
+    private fun highlightDiff(
+        builder: AnnotatedString.Builder,
+        code: String,
+        styles: PaletteStyles,
+        maxSpans: Int
+    ) {
+        val len = code.length
+        var i = 0
+        var spans = 0
+        while (i < len && spans < maxSpans) {
+            val lineEnd = code.indexOf('\n', i).let { if (it < 0) len else it }
+            if (lineEnd > i) {
+                when (code[i]) {
+                    '+' -> { builder.addStyle(styles.diffAdd, i, lineEnd); spans++ }
+                    '-' -> { builder.addStyle(styles.diffDel, i, lineEnd); spans++ }
+                    '@' -> if (i + 1 < lineEnd && code[i + 1] == '@') {
+                        builder.addStyle(styles.accent, i, lineEnd); spans++
+                    }
+                }
+            }
+            i = lineEnd + 1
+        }
+    }
 
-    private fun highlightWithSpec(
+    private fun highlightMarkdown(
+        builder: AnnotatedString.Builder,
+        code: String,
+        styles: PaletteStyles,
+        maxSpans: Int
+    ) {
+        val len = code.length
+        var i = 0
+        var spans = 0
+        var inFence = false
+        while (i < len && spans < maxSpans) {
+            val lineEnd = code.indexOf('\n', i).let { if (it < 0) len else it }
+            val lineStart = i
+            if (lineEnd - lineStart >= 3 && code[lineStart] == '`' && code[lineStart + 1] == '`' && code[lineStart + 2] == '`') {
+                inFence = !inFence
+                builder.addStyle(styles.string, lineStart, lineEnd)
+                spans++
+            } else if (inFence) {
+                builder.addStyle(styles.string, lineStart, lineEnd)
+                spans++
+            } else if (lineStart < lineEnd) {
+                when (code[lineStart]) {
+                    '#' -> { builder.addStyle(styles.accent, lineStart, lineEnd); spans++ }
+                    '>' -> { builder.addStyle(styles.comment, lineStart, lineEnd); spans++ }
+                    else -> {
+                        var j = lineStart
+                        while (j < lineEnd && spans < maxSpans) {
+                            val ch = code[j]
+                            if (ch == '`') {
+                                val close = code.indexOf('`', j + 1)
+                                if (close in (j + 1) until lineEnd) {
+                                    builder.addStyle(styles.string, j, close + 1)
+                                    spans++
+                                    j = close + 1
+                                    continue
+                                }
+                            } else if (ch == '*' && j + 1 < lineEnd && code[j + 1] == '*') {
+                                val close = code.indexOf("**", j + 2)
+                                if (close in (j + 2) until lineEnd) {
+                                    builder.addStyle(styles.tag, j, close + 2)
+                                    spans++
+                                    j = close + 2
+                                    continue
+                                }
+                            } else if (ch == '[') {
+                                val rb = code.indexOf("](", j + 1)
+                                if (rb in (j + 1) until lineEnd) {
+                                    val rp = code.indexOf(')', rb + 2)
+                                    if (rp in (rb + 2) until lineEnd) {
+                                        builder.addStyle(styles.function, j, rp + 1)
+                                        spans++
+                                        j = rp + 1
+                                        continue
+                                    }
+                                }
+                            }
+                            j++
+                        }
+                    }
+                }
+            }
+            i = lineEnd + 1
+        }
+    }
+
+    private fun highlightJson(
+        builder: AnnotatedString.Builder,
+        code: String,
+        styles: PaletteStyles,
+        maxSpans: Int
+    ) {
+        val len = code.length
+        var i = 0
+        var spans = 0
+        while (i < len && spans < maxSpans) {
+            val ch = code[i]
+            when {
+                ch == '"' -> {
+                    val end = scanQuotedString(code, i, '"', multiline = false)
+                    var k = end
+                    while (k < len && (code[k] == ' ' || code[k] == '\t')) k++
+                    val style = if (k < len && code[k] == ':') styles.attribute else styles.string
+                    builder.addStyle(style, i, end)
+                    spans++
+                    i = end
+                }
+                ch == '/' && i + 1 < len && code[i + 1] == '/' -> {
+                    val end = code.indexOf('\n', i + 2).let { if (it < 0) len else it }
+                    builder.addStyle(styles.comment, i, end)
+                    spans++
+                    i = end
+                }
+                ch in '0'..'9' || (ch == '-' && i + 1 < len && code[i + 1] in '0'..'9') -> {
+                    val end = scanNumber(code, i)
+                    builder.addStyle(styles.number, i, end)
+                    spans++
+                    i = end
+                }
+                ch in 'a'..'z' -> {
+                    val end = scanWord(code, i)
+                    if (code.substring(i, end) in JSON_KEYWORDS) {
+                        builder.addStyle(styles.keyword, i, end)
+                        spans++
+                    }
+                    i = end
+                }
+                else -> i++
+            }
+        }
+    }
+
+    private fun highlightYaml(
+        builder: AnnotatedString.Builder,
+        code: String,
+        styles: PaletteStyles,
+        maxSpans: Int
+    ) {
+        val len = code.length
+        var i = 0
+        var spans = 0
+        while (i < len && spans < maxSpans) {
+            val lineEnd = code.indexOf('\n', i).let { if (it < 0) len else it }
+            var j = i
+            while (j < lineEnd && (code[j] == ' ' || code[j] == '\t' || code[j] == '-')) j++
+            if (j < lineEnd && code[j] == '#') {
+                builder.addStyle(styles.comment, j, lineEnd)
+                spans++
+            } else {
+                val colon = code.indexOf(':', j)
+                if (colon in (j + 1) until lineEnd && (colon + 1 == lineEnd || code[colon + 1] == ' ' || code[colon + 1] == '\t')) {
+                    builder.addStyle(styles.attribute, j, colon)
+                    spans++
+                    j = colon + 1
+                }
+                while (j < lineEnd && spans < maxSpans) {
+                    val ch = code[j]
+                    when {
+                        ch == '#' -> {
+                            builder.addStyle(styles.comment, j, lineEnd)
+                            spans++
+                            j = lineEnd
+                        }
+                        ch == '"' || ch == '\'' -> {
+                            val end = scanQuotedString(code, j, ch, multiline = false).coerceAtMost(lineEnd)
+                            builder.addStyle(styles.string, j, end)
+                            spans++
+                            j = end
+                        }
+                        ch in '0'..'9' -> {
+                            val end = scanNumber(code, j).coerceAtMost(lineEnd)
+                            builder.addStyle(styles.number, j, end)
+                            spans++
+                            j = end
+                        }
+                        isIdentStart(ch) -> {
+                            val end = scanWord(code, j).coerceAtMost(lineEnd)
+                            if (code.substring(j, end) in YAML_KEYWORDS) {
+                                builder.addStyle(styles.keyword, j, end)
+                                spans++
+                            }
+                            j = end
+                        }
+                        else -> j++
+                    }
+                }
+            }
+            i = lineEnd + 1
+        }
+    }
+
+    private fun highlightIniToml(
+        builder: AnnotatedString.Builder,
+        code: String,
+        styles: PaletteStyles,
+        maxSpans: Int
+    ) {
+        val len = code.length
+        var i = 0
+        var spans = 0
+        while (i < len && spans < maxSpans) {
+            val lineEnd = code.indexOf('\n', i).let { if (it < 0) len else it }
+            var j = i
+            while (j < lineEnd && (code[j] == ' ' || code[j] == '\t')) j++
+            if (j < lineEnd) {
+                when (code[j]) {
+                    '#', ';' -> { builder.addStyle(styles.comment, j, lineEnd); spans++ }
+                    '[' -> { builder.addStyle(styles.tag, j, lineEnd); spans++ }
+                    else -> {
+                        val eq = code.indexOf('=', j)
+                        if (eq in (j + 1) until lineEnd) {
+                            builder.addStyle(styles.attribute, j, eq)
+                            spans++
+                            j = eq + 1
+                        }
+                        while (j < lineEnd && spans < maxSpans) {
+                            val ch = code[j]
+                            when {
+                                ch == '#' -> { builder.addStyle(styles.comment, j, lineEnd); spans++; j = lineEnd }
+                                ch == '"' || ch == '\'' -> {
+                                    val end = scanQuotedString(code, j, ch, multiline = false).coerceAtMost(lineEnd)
+                                    builder.addStyle(styles.string, j, end); spans++; j = end
+                                }
+                                ch in '0'..'9' -> {
+                                    val end = scanNumber(code, j).coerceAtMost(lineEnd)
+                                    builder.addStyle(styles.number, j, end); spans++; j = end
+                                }
+                                else -> j++
+                            }
+                        }
+                    }
+                }
+            }
+            i = lineEnd + 1
+        }
+    }
+
+    private fun highlightCodeSinglePass(
         builder: AnnotatedString.Builder,
         code: String,
         language: CodeLanguage,
-        styles: PaletteStyles
+        styles: PaletteStyles,
+        maxSpans: Int
     ) {
         val spec = LanguageCatalog.specFor(language)
+        val tables = tablesFor(language, spec)
+        val allowPascalTypes = (!spec.supportsHtmlTags || language in TEMPLATE_CODE_LANGS) &&
+            language !in SKIP_PASCAL_TYPE_LANGS
+        val allowFunctionCalls = !spec.supportsHtmlTags || language in TEMPLATE_CODE_LANGS
+        val len = code.length
+        var i = 0
+        var spans = 0
+        var atLineStart = true
+        var insideHtmlTag = false
 
-        if (spec.supportsCssRules) {
-            applyRegex(builder, code, CSS_SELECTOR_REGEX, styles.tagMedium)
-            if (code.indexOf(':') >= 0) applyGroupRegex(builder, code, CSS_PROPERTY_REGEX, 1, styles.attribute)
-            if (code.indexOf('#') >= 0) applyRegex(builder, code, CSS_HEX_COLOR_REGEX, styles.typeSemiBold)
-        }
-
-        if (spec.supportsHtmlTags && code.indexOf('<') >= 0) {
-            applyRegex(builder, code, HTML_TAG_REGEX, styles.tagSemiBold)
-            if (code.indexOf('=') >= 0) applyGroupRegex(builder, code, HTML_ATTR_REGEX, 1, styles.attribute)
-        }
-
-        if (language == CodeLanguage.MAKEFILE && code.indexOf(':') >= 0) {
-            applyGroupRegex(builder, code, MAKE_TARGET_REGEX, 1, styles.functionBold)
-        }
-
-        if (!spec.supportsHtmlTags || language in TEMPLATE_CODE_LANGS) {
-            if (language !in SKIP_PASCAL_TYPE_LANGS) {
-                applyRegex(builder, code, PASCAL_TYPE_REGEX, styles.type)
+        while (i < len && spans < maxSpans) {
+            val ch = code[i]
+            if (ch == '\n') {
+                atLineStart = true
+                i++
+                continue
             }
-            if (code.indexOf('(') >= 0) {
-                applyGroupRegex(builder, code, FUNCTION_CALL_REGEX, 1, styles.function)
+            if (ch == ' ' || ch == '\t' || ch == '\r') {
+                i++
+                continue
             }
-        }
 
-        if (spec.supportsAnnotations && code.indexOf('@') >= 0) {
-            applyRegex(builder, code, ANNOTATION_REGEX, styles.attributeMedium)
-        }
-
-        if (spec.supportsDollarVars && code.indexOf('$') >= 0) {
-            applyRegex(builder, code, DOLLAR_VAR_REGEX, styles.attribute)
-        }
-
-        if (spec.supportsRustMacros && code.indexOf('!') >= 0) {
-            applyRegex(builder, code, RUST_MACRO_REGEX, styles.functionSemiBold)
-        }
-
-        if ((language == CodeLanguage.RUBY || language == CodeLanguage.ELIXIR) && code.indexOf(':') >= 0) {
-            applyRegex(builder, code, RUBY_SYMBOL_REGEX, styles.type)
-        }
-
-        typeRegexFor(language, spec)?.let { regex ->
-            applyRegex(builder, code, regex, styles.type)
-        }
-
-        keywordRegexFor(language, spec)?.let { regex ->
-            applyRegex(builder, code, regex, styles.keyword)
-        }
-
-        if (spec.supportsPreprocessor && code.indexOf('#') >= 0) {
-            applyRegex(builder, code, PREPROCESSOR_REGEX, styles.keywordMedium)
-        }
-
-        applyRegex(builder, code, NUMBER_REGEX, styles.number)
-        if (hasQuote(code)) {
-            applyRegex(builder, code, STRING_REGEX, styles.string)
-        }
-
-        if (spec.supportsHtmlTags && code.contains("<!--")) {
-            applyRegex(builder, code, HTML_COMMENT_REGEX, styles.comment)
-        }
-        if (spec.supportsBlockComments && code.contains("/*")) {
-            applyRegex(builder, code, BLOCK_COMMENT_REGEX, styles.comment)
-        }
-        if (spec.supportsSlashComments && code.contains("//")) {
-            applyRegex(builder, code, LINE_COMMENT_REGEX, styles.comment)
-        }
-        if (spec.supportsHashComments && code.indexOf('#') >= 0) {
-            applyRegex(builder, code, HASH_COMMENT_REGEX, styles.comment)
-        }
-        if (spec.supportsDashComments && code.contains("--")) {
-            applyRegex(builder, code, DASH_COMMENT_REGEX, styles.comment)
-        }
-    }
-
-    private fun keywordRegexFor(language: CodeLanguage, spec: LanguageSyntaxSpec): Regex? {
-        if (spec.keywords.isEmpty()) return null
-        return keywordRegexCache.getOrPut(language) {
-            val wordKeywords = spec.keywords.filter { it.first().isLetterOrDigit() || it.first() == '_' }
-            val specialKeywords = spec.keywords.filterNot { it.first().isLetterOrDigit() || it.first() == '_' }
-            val parts = buildList {
-                if (wordKeywords.isNotEmpty()) {
-                    add("""\b(?:${wordKeywords.joinToString("|") { Regex.escape(it) }})\b""")
+            // Comments first (highest priority, skips everything inside)
+            if (spec.supportsHtmlTags && ch == '<' && i + 3 < len &&
+                code[i + 1] == '!' && code[i + 2] == '-' && code[i + 3] == '-'
+            ) {
+                val end = code.indexOf("-->", i + 4).let { if (it < 0) len else it + 3 }
+                builder.addStyle(styles.comment, i, end)
+                spans++
+                i = end
+                atLineStart = false
+                continue
+            }
+            if (spec.supportsSlashComments && ch == '/' && i + 1 < len && code[i + 1] == '/') {
+                val end = code.indexOf('\n', i + 2).let { if (it < 0) len else it }
+                builder.addStyle(styles.comment, i, end)
+                spans++
+                i = end
+                atLineStart = false
+                continue
+            }
+            if (spec.supportsBlockComments && ch == '/' && i + 1 < len && code[i + 1] == '*') {
+                val end = code.indexOf("*/", i + 2).let { if (it < 0) len else it + 2 }
+                builder.addStyle(styles.comment, i, end)
+                spans++
+                i = end
+                atLineStart = false
+                continue
+            }
+            if (spec.supportsDashComments && ch == '-' && i + 1 < len && code[i + 1] == '-') {
+                val end = code.indexOf('\n', i + 2).let { if (it < 0) len else it }
+                builder.addStyle(styles.comment, i, end)
+                spans++
+                i = end
+                atLineStart = false
+                continue
+            }
+            if (ch == '#') {
+                if (spec.supportsPreprocessor && atLineStart) {
+                    val end = code.indexOf('\n', i + 1).let { if (it < 0) len else it }
+                    builder.addStyle(styles.keyword, i, end)
+                    spans++
+                    i = end
+                    atLineStart = false
+                    continue
                 }
-                if (specialKeywords.isNotEmpty()) {
-                    add("""(?:${specialKeywords.joinToString("|") { Regex.escape(it) }})""")
+                if (spec.supportsHashComments) {
+                    val end = code.indexOf('\n', i + 1).let { if (it < 0) len else it }
+                    builder.addStyle(styles.comment, i, end)
+                    spans++
+                    i = end
+                    atLineStart = false
+                    continue
+                }
+                if (spec.supportsCssRules) {
+                    val end = scanHexOrIdent(code, i + 1)
+                    if (end > i + 1) {
+                        builder.addStyle(styles.type, i, end)
+                        spans++
+                        i = end
+                        atLineStart = false
+                        continue
+                    }
                 }
             }
-            val options = if (spec.caseInsensitiveKeywords) setOf(RegexOption.IGNORE_CASE) else emptySet()
-            Regex(parts.joinToString("|"), options)
+
+            atLineStart = false
+
+            // Strings
+            if (ch == '"' || ch == '\'' || ch == '`') {
+                val end = scanQuotedString(code, i, ch, multiline = (ch == '`'))
+                builder.addStyle(styles.string, i, end)
+                spans++
+                i = end
+                continue
+            }
+
+            // HTML / XML / JSX tags
+            if (spec.supportsHtmlTags && ch == '<') {
+                val nextIdx = if (i + 1 < len && code[i + 1] == '/') i + 2 else i + 1
+                if (nextIdx < len && isAsciiLetter(code[nextIdx])) {
+                    var end = nextIdx + 1
+                    while (end < len && isTagNameChar(code[end])) end++
+                    builder.addStyle(styles.tag, i, end)
+                    spans++
+                    insideHtmlTag = true
+                    i = end
+                    continue
+                }
+            }
+            if (insideHtmlTag && ch == '>') {
+                insideHtmlTag = false
+                i++
+                continue
+            }
+
+            // Annotations / CSS at-rules
+            if (ch == '@' && (spec.supportsAnnotations || spec.supportsCssRules)) {
+                var end = i + 1
+                while (end < len && (isIdentPart(code[end]) || code[end] == '-' || code[end] == '.')) end++
+                if (end > i + 1) {
+                    builder.addStyle(if (spec.supportsCssRules) styles.tag else styles.attribute, i, end)
+                    spans++
+                    i = end
+                    continue
+                }
+            }
+
+            // Dollar variables ($HOME, ${var}, $price)
+            if (ch == '$' && spec.supportsDollarVars) {
+                var end = i + 1
+                if (end < len && code[end] == '{') {
+                    val close = code.indexOf('}', end + 1)
+                    end = if (close > end) close + 1 else end + 1
+                } else {
+                    while (end < len && isIdentPart(code[end])) end++
+                }
+                if (end > i + 1) {
+                    builder.addStyle(styles.attribute, i, end)
+                    spans++
+                    i = end
+                    continue
+                }
+            }
+
+            // Numbers
+            if (ch in '0'..'9') {
+                val end = scanNumber(code, i)
+                builder.addStyle(styles.number, i, end)
+                spans++
+                i = end
+                continue
+            }
+
+            // Identifiers, keywords, types, function calls, HTML attributes, CSS properties
+            if (isIdentStart(ch)) {
+                val end = scanWord(code, i)
+                val word = code.substring(i, end)
+                val lookup = if (tables.caseInsensitive) word.lowercase(Locale.US) else word
+
+                if (insideHtmlTag) {
+                    var k = end
+                    while (k < len && (code[k] == ' ' || code[k] == '\t')) k++
+                    if (k < len && code[k] == '=') {
+                        builder.addStyle(styles.attribute, i, end)
+                        spans++
+                        i = end
+                        continue
+                    }
+                }
+
+                if (spec.supportsCssRules) {
+                    var k = end
+                    while (k < len && code[k] == '-') {
+                        k = scanWord(code, k + 1)
+                    }
+                    val fullEnd = k
+                    var after = fullEnd
+                    while (after < len && (code[after] == ' ' || code[after] == '\t')) after++
+                    if (after < len && code[after] == ':') {
+                        builder.addStyle(styles.attribute, i, fullEnd)
+                        spans++
+                        i = fullEnd
+                        continue
+                    }
+                }
+
+                val style = when {
+                    spec.supportsRustMacros && end < len && code[end] == '!' -> styles.function
+                    lookup in tables.keywords -> styles.keyword
+                    lookup in tables.types -> styles.type
+                    allowFunctionCalls && isFollowedByParen(code, end) -> styles.function
+                    allowPascalTypes && ch in 'A'..'Z' -> styles.type
+                    else -> null
+                }
+                if (style != null) {
+                    val spanEnd = if (spec.supportsRustMacros && end < len && code[end] == '!') end + 1 else end
+                    builder.addStyle(style, i, spanEnd)
+                    spans++
+                    i = spanEnd
+                } else {
+                    i = end
+                }
+                continue
+            }
+
+            i++
         }
     }
 
-    private fun typeRegexFor(language: CodeLanguage, spec: LanguageSyntaxSpec): Regex? {
-        if (spec.builtInTypes.isEmpty()) return null
-        return typeRegexCache.getOrPut(language) {
-            val options = if (spec.caseInsensitiveKeywords) setOf(RegexOption.IGNORE_CASE) else emptySet()
-            Regex("""\b(?:${spec.builtInTypes.joinToString("|") { Regex.escape(it) }})\b""", options)
+    private fun scanQuotedString(code: String, start: Int, quote: Char, multiline: Boolean): Int {
+        val len = code.length
+        var i = start + 1
+        while (i < len) {
+            val c = code[i]
+            if (c == '\\') {
+                i += 2
+                continue
+            }
+            if (c == quote) return i + 1
+            if (!multiline && c == '\n') return i
+            i++
         }
+        return len
     }
 
-    private fun applyRegex(
-        builder: AnnotatedString.Builder,
-        text: String,
-        regex: Regex,
-        style: SpanStyle
-    ) {
-        regex.findAll(text).forEach { match ->
-            builder.addStyle(style, match.range.first, match.range.last + 1)
+    private fun scanNumber(code: String, start: Int): Int {
+        val len = code.length
+        var i = start
+        if (code[i] == '-') i++
+        if (i + 1 < len && code[i] == '0' && (code[i + 1] == 'x' || code[i + 1] == 'X' || code[i + 1] == 'b' || code[i + 1] == 'B')) {
+            i += 2
+            while (i < len && (code[i] in '0'..'9' || code[i] in 'a'..'f' || code[i] in 'A'..'F' || code[i] == '_')) i++
+            return i
         }
+        while (i < len && (code[i] in '0'..'9' || code[i] == '_' || code[i] == '.')) i++
+        if (i < len && (code[i] == 'e' || code[i] == 'E')) {
+            i++
+            if (i < len && (code[i] == '+' || code[i] == '-')) i++
+            while (i < len && code[i] in '0'..'9') i++
+        }
+        while (i < len && (code[i] in 'a'..'z' || code[i] in 'A'..'Z' || code[i] == '%')) i++
+        return i
     }
 
-    private fun applyGroupRegex(
-        builder: AnnotatedString.Builder,
-        text: String,
-        regex: Regex,
-        groupIndex: Int,
-        style: SpanStyle
-    ) {
-        regex.findAll(text).forEach { match ->
-            val group = match.groups[groupIndex] ?: return@forEach
-            builder.addStyle(style, group.range.first, group.range.last + 1)
-        }
+    private fun scanWord(code: String, start: Int): Int {
+        val len = code.length
+        var i = start
+        while (i < len && isIdentPart(code[i])) i++
+        return i
     }
+
+    private fun scanHexOrIdent(code: String, start: Int): Int {
+        val len = code.length
+        var i = start
+        while (i < len && (isIdentPart(code[i]) || code[i] == '-')) i++
+        return i
+    }
+
+    private fun isFollowedByParen(code: String, start: Int): Boolean {
+        val len = code.length
+        var i = start
+        while (i < len && (code[i] == ' ' || code[i] == '\t')) i++
+        return i < len && code[i] == '('
+    }
+
+    private fun isAsciiLetter(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z')
+    private fun isIdentStart(c: Char): Boolean = isAsciiLetter(c) || c == '_'
+    private fun isIdentPart(c: Char): Boolean = isAsciiLetter(c) || (c in '0'..'9') || c == '_'
+    private fun isTagNameChar(c: Char): Boolean = isIdentPart(c) || c == '-' || c == ':' || c == '.'
 }

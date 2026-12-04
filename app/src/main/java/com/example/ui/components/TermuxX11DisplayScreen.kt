@@ -6,6 +6,8 @@ import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -338,7 +340,13 @@ fun TermuxX11DisplayScreen(
                     val view = lorieViewRef ?: return@IconButton
                     view.requestFocus()
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+                    val imeVisible = ViewCompat.getRootWindowInsets(view)
+                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    if (imeVisible) {
+                        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+                    } else {
+                        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                    }
                 },
                 modifier = Modifier.size(38.dp).testTag("x11_keyboard_btn")
             ) {
@@ -521,14 +529,15 @@ fun TermuxX11DisplayScreen(
             // Friendly non-blocking overlay only when 0 GUI windows are mapped on this display
             if ((activeSnapshot?.mappedWindows ?: 0) == 0 && showIdleHint) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xE6111827),
-                    tonalElevation = 6.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF111827),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(20.dp)
                         .widthIn(max = 420.dp)
-                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),

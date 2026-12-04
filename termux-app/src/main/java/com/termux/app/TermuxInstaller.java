@@ -63,6 +63,7 @@ final class TermuxInstaller {
     private static final String LOG_TAG = "TermuxInstaller";
 
     /** Performs bootstrap setup if necessary. */
+    @SuppressWarnings("deprecation")
     static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
         String bootstrapErrorMessage;
         Error filesDirectoryAccessibleError;
@@ -379,54 +380,128 @@ final class TermuxInstaller {
             }
         }
 
-        // Write apt config pointing to relocated prefix paths
+        ensureOfficialAptConfig(prefixDir);
+
+        // Write marker indicating prefix scripts have been relocated
+        try {
+            File marker = new File(prefixDir, ".ronide_bootstrap_v1");
+            try (FileOutputStream fos = new FileOutputStream(marker)) {
+                fos.write("ok\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed writing bootstrap marker: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Ensures official Termux APT, dpkg, repo sources (main + x11-repo + tur-repo),
+     * and clean environment variables are configured for the app's prefix without
+     * modifying or wrapping any official Termux commands.
+     */
+    public static void ensureOfficialAptConfig(File prefixDir) {
+        if (prefixDir == null || !prefixDir.isDirectory()) return;
+        final String newFilesPath = TermuxConstants.TERMUX_FILES_DIR_PATH;
+        final String newPrefixPath = TermuxConstants.TERMUX_PREFIX_DIR_PATH;
+
+        // Create dpkg instdir symlink so official dpkg unpacks official Termux .debs
+        // (archived under ./data/data/com.termux/files/usr/...) directly into $PREFIX
+        File dpkgRootDir = new File(newFilesPath, "dpkg-root");
+        try {
+            File mappedFilesDir = new File(dpkgRootDir, "data/data/com.termux/files");
+            mappedFilesDir.mkdirs();
+            File mappedUsr = new File(mappedFilesDir, "usr");
+            try {
+                Os.lstat(mappedUsr.getAbsolutePath());
+            } catch (Exception missing) {
+                Os.symlink(newPrefixPath, mappedUsr.getAbsolutePath());
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed creating dpkg instdir symlink: " + e.getMessage());
+        }
+
+        // Write complete official APT configuration pointing all Dir:: and DPkg:: paths to $PREFIX
         try {
             File aptConfDir = new File(prefixDir, "etc/apt/apt.conf.d");
             aptConfDir.mkdirs();
             File ronConf = new File(aptConfDir, "99-ronide.conf");
-            String confContent =
-                "Dir \"" + newPrefixPath + "/\";\n" +
-                "Dir::State \"" + newPrefixPath + "/var/lib/apt\";\n" +
-                "Dir::State::status \"" + newPrefixPath + "/var/lib/dpkg/status\";\n" +
-                "Dir::Cache \"" + newPrefixPath + "/var/cache/apt\";\n" +
-                "Dir::Etc \"" + newPrefixPath + "/etc/apt\";\n" +
-                "Dir::Bin::methods \"" + newPrefixPath + "/lib/apt/methods\";\n" +
-                "Dir::Bin::dpkg \"" + newPrefixPath + "/bin/dpkg\";\n" +
-                "DPkg::Options {\"--admindir=" + newPrefixPath + "/var/lib/dpkg\";};\n";
+            StringBuilder conf = new StringBuilder();
+            conf.append("Dir \"").append(newPrefixPath).append("/\";\n");
+            conf.append("Dir::State \"").append(newPrefixPath).append("/var/lib/apt\";\n");
+            conf.append("Dir::State::lists \"").append(newPrefixPath).append("/var/lib/apt/lists\";\n");
+            conf.append("Dir::State::status \"").append(newPrefixPath).append("/var/lib/dpkg/status\";\n");
+            conf.append("Dir::Cache \"").append(newPrefixPath).append("/var/cache/apt\";\n");
+            conf.append("Dir::Cache::archives \"").append(newPrefixPath).append("/var/cache/apt/archives\";\n");
+            conf.append("Dir::Etc \"").append(newPrefixPath).append("/etc/apt\";\n");
+            conf.append("Dir::Etc::sourcelist \"").append(newPrefixPath).append("/etc/apt/sources.list\";\n");
+            conf.append("Dir::Etc::sourceparts \"").append(newPrefixPath).append("/etc/apt/sources.list.d\";\n");
+            conf.append("Dir::Etc::main \"").append(newPrefixPath).append("/etc/apt/apt.conf\";\n");
+            conf.append("Dir::Etc::parts \"").append(newPrefixPath).append("/etc/apt/apt.conf.d\";\n");
+            conf.append("Dir::Etc::preferences \"").append(newPrefixPath).append("/etc/apt/preferences\";\n");
+            conf.append("Dir::Etc::preferencesparts \"").append(newPrefixPath).append("/etc/apt/preferences.d\";\n");
+            conf.append("Dir::Etc::trusted \"").append(newPrefixPath).append("/etc/apt/trusted.gpg\";\n");
+            conf.append("Dir::Etc::trustedparts \"").append(newPrefixPath).append("/etc/apt/trusted.gpg.d\";\n");
+            conf.append("Dir::Log \"").append(newPrefixPath).append("/var/log/apt\";\n");
+            conf.append("Dir::Bin::methods \"").append(newPrefixPath).append("/lib/apt/methods\";\n");
+            conf.append("Dir::Bin::solvers:: \"").append(newPrefixPath).append("/lib/apt/solvers\";\n");
+            conf.append("Dir::Bin::planners:: \"").append(newPrefixPath).append("/lib/apt/planners\";\n");
+            conf.append("Dir::Bin::dpkg \"").append(newPrefixPath).append("/bin/dpkg\";\n");
+            conf.append("Dir::Bin::gpg \"").append(newPrefixPath).append("/bin/gpgv\";\n");
+            if (!"/data/data/com.termux/files".equals(newFilesPath)) {
+                conf.append("DPkg::Options {\n");
+                conf.append("  \"--admindir=").append(newPrefixPath).append("/var/lib/dpkg\";\n");
+                conf.append("  \"--instdir=").append(dpkgRootDir.getAbsolutePath()).append("\";\n");
+                conf.append("  \"--force-script-chrootless\";\n");
+                conf.append("};\n");
+            } else {
+                conf.append("DPkg::Options {\"--admindir=").append(newPrefixPath).append("/var/lib/dpkg\";};\n");
+            }
             try (FileOutputStream fos = new FileOutputStream(ronConf)) {
-                fos.write(confContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                fos.write(conf.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Failed writing 99-ronide.conf: " + e.getMessage());
         }
 
-        // Pre-install x11-repo and tur-repo APT sources
+        // Pre-install official x11-repo and tur-repo APT sources
         try {
             File sourcesD = new File(prefixDir, "etc/apt/sources.list.d");
             sourcesD.mkdirs();
             File x11List = new File(sourcesD, "x11.list");
             if (!x11List.exists()) {
                 try (FileOutputStream fos = new FileOutputStream(x11List)) {
-                    fos.write("# Pre-installed by RonIDE\ndeb https://packages-cf.termux.dev/apt/termux-x11 x11 main\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    fos.write("deb https://packages-cf.termux.dev/apt/termux-x11 x11 main\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
             }
             File turList = new File(sourcesD, "tur.list");
-            if (!turList.exists()) {
+            String turLine = "deb [trusted=yes] https://tur.kcubeterm.com tur-packages tur tur-on-device tur-nightly\n";
+            boolean needsTurWrite = !turList.exists();
+            if (!needsTurWrite && turList.length() < 4096) {
+                byte[] existingBytes = new byte[(int) turList.length()];
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(turList)) {
+                    int n = fis.read(existingBytes);
+                    String existing = n > 0 ? new String(existingBytes, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
+                    if (!existing.contains("[trusted=yes]")) {
+                        needsTurWrite = true;
+                    }
+                }
+            }
+            if (needsTurWrite) {
                 try (FileOutputStream fos = new FileOutputStream(turList)) {
-                    fos.write("# Pre-installed by RonIDE\ndeb https://tur.kcubeterm.com tur-packages tur tur-on-device tur-nightly\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    fos.write(turLine.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
             }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Failed writing pre-installed repo lists: " + e.getMessage());
         }
 
-        // Write profile.d script so login/subshells inherit relocated TERMINFO, TLS, and DISPLAY paths
+        // Pure environment variables only — zero shell functions, zero command overrides, zero prompt overrides
         try {
             File profileD = new File(prefixDir, "etc/profile.d");
             profileD.mkdirs();
             File envScript = new File(profileD, "ronide-env.sh");
             String scriptContent =
                 "export PREFIX=\"" + newPrefixPath + "\"\n" +
+                "export SHELL=\"" + newPrefixPath + "/bin/bash\"\n" +
                 "export TERMINFO=\"" + newPrefixPath + "/share/terminfo\"\n" +
                 "export TERMINFO_DIRS=\"" + newPrefixPath + "/share/terminfo\"\n" +
                 "export LD_LIBRARY_PATH=\"" + newPrefixPath + "/lib\"\n" +
@@ -446,16 +521,6 @@ final class TermuxInstaller {
             }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Failed writing ronide-env.sh: " + e.getMessage());
-        }
-
-        // Write marker indicating prefix scripts have been relocated
-        try {
-            File marker = new File(prefixDir, ".ronide_bootstrap_v1");
-            try (FileOutputStream fos = new FileOutputStream(marker)) {
-                fos.write("ok\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-        } catch (Exception e) {
-            Logger.logWarn(LOG_TAG, "Failed writing bootstrap marker: " + e.getMessage());
         }
     }
 

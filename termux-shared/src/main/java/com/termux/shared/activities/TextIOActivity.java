@@ -98,6 +98,7 @@ public class TextIOActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
+    @SuppressWarnings("deprecation")
     @SuppressLint("ClickableViewAccessibility")
     private void updateUI() {
         if (mBundle == null) {
@@ -232,6 +233,7 @@ public class TextIOActivity extends AppCompatActivity {
         return false;
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
         confirm();

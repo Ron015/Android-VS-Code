@@ -25,8 +25,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -36,11 +36,9 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -238,13 +236,7 @@ fun ExtensionsPanel(
         }
 
         if (isLoadingRepo) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = palette.accent,
-                trackColor = palette.borderSubtle
-            )
+            FlatLoadingBar(color = palette.accent, height = 2.dp)
         }
 
         Spacer(Modifier.height(6.dp))
@@ -462,11 +454,7 @@ fun ExtensionsPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.accent
-                        )
+                        FlatBusyTag(text = "RUN", color = palette.accent)
                         Text(
                             text = "Installing in Termux session... Tap to view live output",
                             style = MaterialTheme.typography.labelSmall,
@@ -790,7 +778,7 @@ private fun ExtensionPackageCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (isInstalling) {
-                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = Color(0xFF062033))
+                            Icon(Icons.Rounded.Terminal, contentDescription = "Installing ${pkg.displayName}", tint = Color(0xFF062033), modifier = Modifier.size(14.dp))
                         } else {
                             Icon(Icons.Rounded.Download, contentDescription = "Install ${pkg.displayName}", tint = Color(0xFF062033), modifier = Modifier.size(14.dp))
                         }
@@ -838,7 +826,7 @@ private fun ExtensionPackageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Rounded.NoteAdd, contentDescription = "Create starter file", tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "Create starter file", tint = palette.textPrimary, modifier = Modifier.size(14.dp))
                         Text("Starter", style = MaterialTheme.typography.labelSmall, color = palette.textPrimary)
                     }
                 }

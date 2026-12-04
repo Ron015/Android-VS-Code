@@ -63,6 +63,10 @@ object RonTermuxBridge {
         }
     }
 
+    fun ensureOfficialAptConfig(prefixDir: File) {
+        TermuxInstaller.ensureOfficialAptConfig(prefixDir)
+    }
+
     fun launchNativeTermuxActivity(context: Context) {
         val intent = Intent(context, TermuxActivity::class.java).apply {
             if (context !is Activity) {

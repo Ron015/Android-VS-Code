@@ -29,14 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -124,6 +123,7 @@ fun TermuxTerminalViewHost(
     var viewHolder by remember { mutableStateOf<TerminalView?>(null) }
     var lastAppliedFontPx by remember { mutableStateOf(-1) }
     var lastAppliedTypeface by remember { mutableStateOf<Typeface?>(null) }
+    var lastAppliedBgArgb by remember { mutableStateOf(0) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -141,6 +141,7 @@ fun TermuxTerminalViewHost(
             tv.isFocusable = true
             tv.isFocusableInTouchMode = true
             tv.setBackgroundColor(bgArgb)
+            lastAppliedBgArgb = bgArgb
 
             val client = object : TerminalViewClient {
                 override fun onScale(scale: Float): Float {
@@ -239,7 +240,10 @@ fun TermuxTerminalViewHost(
         },
         update = { tv ->
             sessionManager.bindTerminalView(tv)
-            tv.setBackgroundColor(bgArgb)
+            if (lastAppliedBgArgb != bgArgb) {
+                tv.setBackgroundColor(bgArgb)
+                lastAppliedBgArgb = bgArgb
+            }
             val targetPx = spToPx(tv.context, fontSizeSp)
             if (tv.mRenderer == null || lastAppliedFontPx != targetPx) {
                 tv.setTextSize(targetPx)
@@ -437,7 +441,7 @@ fun CodeRunnerPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Input, contentDescription = "Standard Input", tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Input, contentDescription = "Standard Input", tint = palette.textPrimary, modifier = Modifier.size(15.dp))
                     Text("stdin", style = MaterialTheme.typography.labelSmall, color = palette.textPrimary)
                 }
             }
@@ -502,7 +506,7 @@ fun CodeRunnerPane(
         }
 
         if (isRunning) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = palette.accent)
+            FlatLoadingBar(color = palette.accent)
             Text(
                 text = "Compiling & running in Linux sandbox...",
                 style = MaterialTheme.typography.labelSmall,

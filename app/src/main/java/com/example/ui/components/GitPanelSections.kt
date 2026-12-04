@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
@@ -29,7 +31,6 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Commit
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Difference
@@ -45,11 +46,9 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -234,7 +233,7 @@ internal fun GitChangesSection(
                             Icon(Icons.Rounded.Difference, contentDescription = "View diff", tint = palette.accent, modifier = Modifier.size(16.dp))
                         }
                         IconButton(onClick = { onDiscardChange(change) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.Undo, contentDescription = "Discard change", tint = palette.diffRemoveText, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Discard change", tint = palette.diffRemoveText, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -336,7 +335,7 @@ internal fun GitBranchesSection(
                         }
                     } else {
                         IconButton(onClick = { onCheckoutLocal(branch) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.CompareArrows, contentDescription = "Checkout $branch", tint = palette.accent, modifier = Modifier.size(17.dp))
+                            Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = "Checkout $branch", tint = palette.accent, modifier = Modifier.size(17.dp))
                         }
                         IconButton(onClick = { onMergeLocal(branch) }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Rounded.Merge, contentDescription = "Merge $branch", tint = palette.runGreen, modifier = Modifier.size(17.dp))
@@ -528,9 +527,7 @@ internal fun GitCommitsSection(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("git_load_more_commits_btn")
                                 ) {
                                     if (hubState.isLoadingMoreCommits) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.accent)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Loading older commits...", style = MaterialTheme.typography.labelMedium)
+                                        Text("Loading older commits...", style = MaterialTheme.typography.labelMedium, color = palette.accent)
                                     } else {
                                         Text("Load More Commits", style = MaterialTheme.typography.labelMedium)
                                     }

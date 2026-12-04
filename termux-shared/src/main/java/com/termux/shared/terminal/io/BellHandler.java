@@ -16,6 +16,7 @@ public class BellHandler {
 
     private static final String LOG_TAG = "BellHandler";
 
+    @SuppressWarnings("deprecation")
     public static BellHandler getInstance(Context context) {
         if (instance == null) {
             synchronized (lock) {
@@ -35,6 +36,7 @@ public class BellHandler {
     private long lastBell = 0;
     private final Runnable bellRunnable;
 
+    @SuppressWarnings("deprecation")
     private BellHandler(final Vibrator vibrator) {
         bellRunnable = new Runnable() {
             @Override

@@ -10,7 +10,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -297,8 +296,8 @@ fun LivePreviewScreen(
                 }
             }
 
-            // Collapsible Bottom JS Console & Interactive REPL
-            AnimatedVisibility(visible = showConsole) {
+            // Collapsible Bottom JS Console & Interactive REPL (instant toggle, zero GPU animation)
+            if (showConsole) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

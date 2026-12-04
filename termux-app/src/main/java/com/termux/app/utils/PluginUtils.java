@@ -276,6 +276,7 @@ public class PluginUtils {
      * @param notificationMode The notification mode. It must be one of {@code NotificationUtils.NOTIFICATION_MODE_*}.
      * @return Returns the {@link Notification.Builder}.
      */
+    @SuppressWarnings("deprecation")
     @Nullable
     public static Notification.Builder getPluginCommandErrorsNotificationBuilder(
         final Context context, final CharSequence title, final CharSequence notificationText,

@@ -14,6 +14,8 @@ class MainActivity : ComponentActivity() {
         DevicePerformanceProfile.init(applicationContext)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Eliminate full-screen window background overdraw behind Compose's opaque UI surface
+        window.setBackgroundDrawable(null)
         setContent {
             SpckIdeApp()
         }
@@ -21,7 +23,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             SyntaxHighlighter.trimMemory()
         }
     }

@@ -21,9 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,7 +114,7 @@ fun DiffViewerScreen(
                         )
                     }
                     IconButton(onClick = onDiscard) {
-                        Icon(Icons.Rounded.Undo, contentDescription = "Discard changes", tint = palette.diffRemoveText)
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Discard changes", tint = palette.diffRemoveText)
                     }
                 }
             )

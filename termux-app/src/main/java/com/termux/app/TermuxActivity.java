@@ -176,6 +176,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
     private static final String LOG_TAG = "TermuxActivity";
 
+    @SuppressWarnings("deprecation")
     @Override
     public void onCreate(Bundle savedInstanceState) {
 
@@ -555,6 +556,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
 
 
+    @SuppressWarnings("deprecation")
     @SuppressLint("RtlHardcoded")
     @Override
     public void onBackPressed() {
@@ -667,6 +669,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         mTerminalView.onContextMenuClosed(menu);
     }
 
+    @SuppressWarnings("deprecation")
     private void showKillSessionDialog(TerminalSession session) {
         if (session == null) return;
 
@@ -845,6 +848,7 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         unregisterReceiver(mTermuxActivityBroadcastReceiver);
     }
 
+    @SuppressWarnings("deprecation")
     private void fixTermuxActivityBroadcastReceieverIntent(Intent intent) {
         if (intent == null) return;
 

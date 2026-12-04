@@ -60,6 +60,7 @@ public class NotificationUtils {
      *                         is passed. That case should ideally be handled before calling this function.
      * @return Returns the {@link Notification.Builder}.
      */
+    @SuppressWarnings("deprecation")
     @Nullable
     public static Notification.Builder geNotificationBuilder(
         final Context context, final String channelId, final int priority, final CharSequence title,
@@ -103,6 +104,7 @@ public class NotificationUtils {
             notificationManager.createNotificationChannel(channel);
     }
 
+    @SuppressWarnings("deprecation")
     public static Notification.Builder setNotificationDefaults(Notification.Builder builder, final int notificationMode) {
 
         // TODO: setDefaults() is deprecated and should also implement setting notification mode via notification channel

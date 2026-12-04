@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
@@ -23,14 +25,12 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -115,8 +115,8 @@ fun CommandPaletteDialog(
             add(PaletteCommand("snapshot", "Save Manual Snapshot", "Capture active file in local history", Icons.Rounded.Save, onSaveSnapshot))
             add(PaletteCommand("gitff", "Git Fast-Forward Pull", "Fast-forward current branch from GitHub", Icons.Rounded.FastForward, onGitFastForwardPull))
             add(PaletteCommand("gitstash", "Git Stash Changes", "Save working tree changes to local stash", Icons.Rounded.Archive, onGitStashChanges))
-            add(PaletteCommand("wrap", "Toggle Word Wrap", "Switch horizontal scroll / wrap", Icons.Rounded.WrapText, onToggleWordWrap))
-            add(PaletteCommand("newfile", "Create New File", "Add file to active project", Icons.Rounded.NoteAdd, onNewFile))
+            add(PaletteCommand("wrap", "Toggle Word Wrap", "Switch horizontal scroll / wrap", Icons.AutoMirrored.Rounded.WrapText, onToggleWordWrap))
+            add(PaletteCommand("newfile", "Create New File", "Add file to active project", Icons.AutoMirrored.Rounded.NoteAdd, onNewFile))
             add(PaletteCommand("settings", "Open Editor Settings", "Themes, fonts, Git credentials", Icons.Rounded.Settings, onOpenSettings))
             EditorThemeId.entries.forEach { theme ->
                 add(PaletteCommand("theme_${theme.name}", "Theme: ${theme.displayName}", "Switch editor color theme", Icons.Rounded.Palette) {

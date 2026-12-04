@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -171,7 +170,7 @@ fun GitPanelContent(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (gitState.isSyncing || hubState.isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.accent)
+                        FlatBusyTag(text = "SYNC", color = palette.accent)
                         Spacer(Modifier.width(4.dp))
                     }
                     IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp).testTag("git_panel_refresh_btn")) {

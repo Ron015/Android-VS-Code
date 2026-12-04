@@ -1,9 +1,11 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,33 +37,25 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -80,6 +74,7 @@ import com.example.ui.components.CommitDiffViewerScreen
 import com.example.ui.components.DiffViewerScreen
 import com.example.ui.components.DrawerWorkspace
 import com.example.ui.components.DrawerWorkspaceSnapshot
+import com.example.ui.components.FlatLoadingBar
 import com.example.ui.components.FullScreenTermuxScreen
 import com.example.ui.components.GitHubHubScreen
 import com.example.ui.components.LivePreviewScreen
@@ -97,14 +92,12 @@ import com.example.ui.theme.LocalSyntaxPalette
 import com.example.ui.theme.SpckStudioTheme
 import com.example.ui.viewmodel.IdeViewModel
 import com.termux.app.RonTermuxBridge
-import kotlinx.coroutines.launch
 
 @Composable
 fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    var isDrawerOpen by remember { mutableStateOf(false) }
 
     var showQuickNewFileDialog by remember { mutableStateOf(false) }
 
@@ -129,7 +122,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
     val openExtensionsDrawer: () -> Unit = {
         viewModel.closeOverlay()
         viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
-        scope.launch { drawerState.open() }
+        isDrawerOpen = true
     }
 
     SpckStudioTheme(themeId = state.settings.theme) {
@@ -367,18 +360,18 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onToggleFolder = viewModel::toggleFolderExpanded,
                             onOpenFile = { path, line ->
                                 viewModel.openFile(path, line)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onCreateFile = {
                                 viewModel.createNewFile(it)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onCreateFolder = viewModel::createNewFolder,
                             onRenameNode = viewModel::renameFileOrFolder,
                             onDuplicateFile = viewModel::duplicateFile,
                             onDeleteNode = viewModel::deleteFileOrFolder,
                             onPreviewFile = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.launchPreview(it)
                             },
                             onImportFileClick = { importFileLauncher.launch(arrayOf("*/*")) },
@@ -389,16 +382,16 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             },
                             onSwitchProject = {
                                 viewModel.switchProject(it)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onCreateProject = { name, tpl ->
                                 viewModel.createProject(name, tpl)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onDeleteProject = viewModel::deleteProject,
                             onCloneRepo = { url, branch, token ->
                                 viewModel.gitCloneRepository(url, branch, token)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onGlobalSearchUpdate = viewModel::updateGlobalSearch,
                             onGlobalReplaceAll = viewModel::runGlobalReplace,
@@ -408,15 +401,15 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onGitStageAll = viewModel::gitStageAll,
                             onGitCommit = viewModel::gitCommit,
                             onGitOpenDiff = { change ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openDiffViewer(change)
                             },
                             onGitOpenCommitDiff = { commit ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openLocalCommitDiff(commit)
                             },
                             onGitOpenRemoteCommitDiff = { commit ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openRemoteCommitDiff(commit, returnToHub = false)
                             },
                             onGitSelectRemoteCommitBranch = { br -> viewModel.loadRemoteCommits(br) },
@@ -438,56 +431,56 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             onGitStashDrop = viewModel::gitStashDrop,
                             onGitDispatchWorkflow = viewModel::dispatchWorkflow,
                             onGitOpenWorkflowRunLogs = { run ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openWorkflowRunLogs(run, returnToHub = false)
                             },
                             onGitRerunWorkflow = viewModel::rerunWorkflow,
                             onGitCancelWorkflow = viewModel::cancelWorkflow,
                             onGitCreateWorkflowTemplate = { tpl ->
                                 viewModel.createWorkflowTemplateFile(tpl)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onInsertSnippet = { snippet ->
                                 viewModel.insertSnippet(snippet)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onAddSnippet = viewModel::addCustomSnippet,
                             onDeleteSnippet = viewModel::deleteCustomSnippet,
                             onInstallExtension = { pkg ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.installTermuxPackage(pkg, openPanel = true, runAfterRelativePath = null)
                             },
                             onUninstallExtension = { pkg ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.uninstallTermuxPackage(pkg)
                             },
                             onInstallCustomPackage = { raw ->
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.installCustomTermuxPackage(raw)
                             },
                             onRunPkgUpdate = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.runTermuxPkgUpdate()
                             },
                             onRefreshInstalledExtensions = viewModel::refreshInstalledTermuxPackages,
                             onCreateStarterFromExtension = { spec ->
                                 viewModel.createStarterCodeFile(spec)
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                             },
                             onOpenGitHubHub = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openGitHubHub()
                             },
                             onOpenLocalHistory = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openLocalHistory()
                             },
                             onOpenTerminal = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openTerminal(initialTab = 0)
                             },
                             onOpenSettings = {
-                                if (!usePermanentSidebar) scope.launch { drawerState.close() }
+                                if (!usePermanentSidebar) isDrawerOpen = false
                                 viewModel.openSettings()
                             },
                             modifier = mod
@@ -509,7 +502,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     activeX11DisplayNumber = state.terminal.activeX11DisplayNumber,
                                     x11WindowCount = state.terminal.x11Displays.sumOf { it.mappedWindows },
                                     showMenuIcon = !usePermanentSidebar,
-                                    onMenuClick = { scope.launch { drawerState.open() } },
+                                    onMenuClick = { isDrawerOpen = true },
                                     onSmartRun = { viewModel.smartRunActiveFile() },
                                     onRunPreview = { viewModel.launchPreview() },
                                     onToggleBottomTerminal = { viewModel.toggleBottomTerminal() },
@@ -517,7 +510,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onOpenX11Display = { viewModel.openX11Display() },
                                     onOpenExtensions = {
                                         viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
-                                        if (!usePermanentSidebar) scope.launch { drawerState.open() }
+                                        if (!usePermanentSidebar) isDrawerOpen = true
                                     },
                                     onUndo = viewModel::undo,
                                     onRedo = viewModel::redo,
@@ -541,10 +534,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     .padding(innerPadding)
                             ) {
                                 if (state.isBusy) {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = palette.accent
-                                    )
+                                    FlatLoadingBar(color = palette.accent)
                                 }
 
                                 val cachedTabHeaders = remember { mutableStateOf<List<OpenTabHeader>>(emptyList()) }
@@ -593,7 +583,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                     onReplaceOne = viewModel::replaceCurrentMatch,
                                     onReplaceAll = viewModel::replaceAllInActiveFile,
                                     onCloseFindReplace = { viewModel.toggleFindReplace(false) },
-                                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                                    onOpenDrawer = { isDrawerOpen = true },
                                     onNewFile = { showQuickNewFileDialog = true },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -616,7 +606,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                                         onRunCloudFallback = { viewModel.runActiveFileInCloudFallback(enableSettingFirst = false) },
                                         onOpenExtensions = {
                                             viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
-                                            if (!usePermanentSidebar) scope.launch { drawerState.open() }
+                                            if (!usePermanentSidebar) isDrawerOpen = true
                                         },
                                         onStdinChange = viewModel::updateRunnerStdin,
                                         onCreateStarter = viewModel::createStarterCodeFile,
@@ -637,25 +627,38 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
                             }
                         }
                     } else {
-                        val isDrawerVisible = drawerState.currentValue != DrawerValue.Closed ||
-                            drawerState.targetValue != DrawerValue.Closed ||
-                            drawerState.isAnimationRunning
-                        ModalNavigationDrawer(
-                            drawerState = drawerState,
-                            drawerContent = {
-                                ModalDrawerSheet(
-                                    drawerContainerColor = palette.surfaceChrome,
-                                    modifier = Modifier.width(326.dp)
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            mainWorkspace()
+                            if (isDrawerOpen) {
+                                BackHandler { isDrawerOpen = false }
+                                val scrimInteraction = remember { MutableInteractionSource() }
+                                val sheetInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color(0x99000000))
+                                        .clickable(
+                                            interactionSource = scrimInteraction,
+                                            indication = null,
+                                            onClick = { isDrawerOpen = false }
+                                        )
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(326.dp)
+                                        .background(palette.surfaceChrome)
+                                        .clickable(
+                                            interactionSource = sheetInteraction,
+                                            indication = null,
+                                            onClick = {}
+                                        )
                                 ) {
-                                    if (isDrawerVisible) {
-                                        drawerBody(Modifier.fillMaxSize())
-                                    } else {
-                                        Box(modifier = Modifier.fillMaxSize())
-                                    }
+                                    drawerBody(Modifier.weight(1f).fillMaxHeight())
+                                    VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
                                 }
-                            },
-                            content = mainWorkspace
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -856,64 +859,54 @@ private fun IdeTopToolbar(
             }
 
             if (showX11Pill) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = palette.accent.copy(alpha = 0.2f),
+                Row(
                     modifier = Modifier
                         .padding(horizontal = 2.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accent.copy(alpha = 0.2f), RoundedCornerShape(9.dp))
                         .clickable(onClick = onOpenX11Display)
-                        .testTag("toolbar_x11_display_pill")
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("toolbar_x11_display_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DesktopWindows,
-                            contentDescription = "Open X11 GUI Display",
-                            tint = palette.accent,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (x11WindowCount > 0) "X11 :$activeX11DisplayNumber ($x11WindowCount)" else "X11 :$activeX11DisplayNumber",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.DesktopWindows,
+                        contentDescription = "Open X11 GUI Display",
+                        tint = palette.accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (x11WindowCount > 0) "X11 :$activeX11DisplayNumber ($x11WindowCount)" else "X11 :$activeX11DisplayNumber",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.accent,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
             // Signature Green Smart Run Pill (Web Preview / Termux Shell / Multi-Language Runner)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.runGreen,
+            Row(
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.runGreen, RoundedCornerShape(10.dp))
                     .clickable(onClick = onSmartRun)
-                    .testTag("toolbar_run_preview_btn")
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .testTag("toolbar_run_preview_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Run Active File",
-                        tint = Color(0xFF042F1E),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Run",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFF042F1E),
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Run Active File",
+                    tint = Color(0xFF042F1E),
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Run",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color(0xFF042F1E),
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Box {
