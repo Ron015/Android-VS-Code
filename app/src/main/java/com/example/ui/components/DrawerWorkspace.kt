@@ -550,160 +550,202 @@ private fun FilesExplorerPanel(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = project?.name ?: "Workspace",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${project?.fileCount ?: 0} files",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.gutterText
-                )
-            }
-            Row {
-                IconButton(onClick = onNewFile, modifier = Modifier.size(34.dp).testTag("explorer_new_file")) {
-                    Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "New File", tint = palette.accent, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onNewFolder, modifier = Modifier.size(34.dp).testTag("explorer_new_folder")) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder", tint = palette.accent, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onImportFile, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.FileUpload, contentDescription = "Import File", tint = palette.gutterText, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onExportZip, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Archive, contentDescription = "Export ZIP", tint = palette.gutterText, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
+    var actionMenuNode by remember { mutableStateOf<FileNode?>(null) }
 
-        HorizontalDivider(color = palette.borderSubtle)
-
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(flattened, key = { it.relativePath }) { node ->
-                val isSelected = !node.isDirectory && node.relativePath == activeTabPath
-                var showMenu by remember { mutableStateOf(false) }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
-                        .clickable {
-                            if (node.isDirectory) onToggleFolder(node.relativePath)
-                            else onOpenFile(node.relativePath)
-                        }
-                        .padding(start = (10 + node.depth * 14).dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (node.isDirectory) {
-                        val expanded = node.relativePath in expandedFolders
-                        Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = palette.gutterText,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.Folder,
-                            contentDescription = null,
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(17.dp)
-                        )
-                    } else {
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(IdeThemes.languageBadgeColor(node.language).copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = IdeThemes.languageBadgeColor(node.language),
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(8.dp))
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = node.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isSelected) palette.accent else palette.textPrimary,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        text = project?.name ?: "Workspace",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        overflow = TextOverflow.Ellipsis
                     )
-
-                    node.gitStatus?.let { st ->
-                        Text(
-                            text = st.badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = when (st) {
-                                GitFileStatus.ADDED -> palette.runGreen
-                                GitFileStatus.MODIFIED -> Color(0xFFFBBF24)
-                                GitFileStatus.DELETED -> palette.diffRemoveText
-                            },
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
+                    Text(
+                        text = "${project?.fileCount ?: 0} files",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.gutterText
+                    )
+                }
+                Row {
+                    IconButton(onClick = onNewFile, modifier = Modifier.size(34.dp).testTag("explorer_new_file")) {
+                        Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "New File", tint = palette.accent, modifier = Modifier.size(18.dp))
                     }
+                    IconButton(onClick = onNewFolder, modifier = Modifier.size(34.dp).testTag("explorer_new_folder")) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder", tint = palette.accent, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onImportFile, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = "Import File", tint = palette.gutterText, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onExportZip, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Archive, contentDescription = "Export ZIP", tint = palette.gutterText, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
 
-                    Box {
-                        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "File options", tint = palette.gutterText, modifier = Modifier.size(16.dp))
-                        }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            if (!node.isDirectory) {
-                                DropdownMenuItem(
-                                    text = { Text("Preview File") },
-                                    onClick = {
-                                        showMenu = false
-                                        onPreview(node)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Duplicate") },
-                                    onClick = {
-                                        showMenu = false
-                                        onDuplicate(node)
-                                    }
+            HorizontalDivider(color = palette.borderSubtle)
+
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(flattened, key = { it.relativePath }) { node ->
+                    val isSelected = !node.isDirectory && node.relativePath == activeTabPath
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                if (node.isDirectory) onToggleFolder(node.relativePath)
+                                else onOpenFile(node.relativePath)
+                            }
+                            .padding(start = (10 + node.depth * 14).dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (node.isDirectory) {
+                            val expanded = node.relativePath in expandedFolders
+                            Icon(
+                                imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.gutterText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        } else {
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(IdeThemes.languageBadgeColor(node.language).copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = IdeThemes.languageBadgeColor(node.language),
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Rename") },
-                                onClick = {
-                                    showMenu = false
-                                    onRename(node)
-                                }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = node.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isSelected) palette.accent else palette.textPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        node.gitStatus?.let { st ->
+                            Text(
+                                text = st.badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when (st) {
+                                    GitFileStatus.ADDED -> palette.runGreen
+                                    GitFileStatus.MODIFIED -> Color(0xFFFBBF24)
+                                    GitFileStatus.DELETED -> palette.diffRemoveText
+                                },
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
-                            DropdownMenuItem(
-                                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showMenu = false
-                                    onDelete(node)
-                                }
-                            )
+                        }
+
+                        IconButton(onClick = { actionMenuNode = node }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "File options", tint = palette.gutterText, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
         }
+
+        // Single instant in-tree file action overlay (zero Popup window lag, zero per-row menu allocation)
+        actionMenuNode?.let { node ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66000000))
+                    .clickable { actionMenuNode = null },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clickable(enabled = false) {},
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.surfaceElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle)
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        Text(
+                            text = node.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.gutterText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                        HorizontalDivider(color = palette.borderSubtle)
+                        if (!node.isDirectory) {
+                            FileActionRow(label = "Preview File", color = palette.textPrimary) {
+                                actionMenuNode = null
+                                onPreview(node)
+                            }
+                            FileActionRow(label = "Duplicate", color = palette.textPrimary) {
+                                actionMenuNode = null
+                                onDuplicate(node)
+                            }
+                        }
+                        FileActionRow(label = "Rename", color = palette.textPrimary) {
+                            actionMenuNode = null
+                            onRename(node)
+                        }
+                        FileActionRow(label = "Delete", color = MaterialTheme.colorScheme.error) {
+                            actionMenuNode = null
+                            onDelete(node)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileActionRow(
+    label: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = color
+        )
     }
 }
 

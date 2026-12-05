@@ -130,6 +130,7 @@ data class IdeUiState(
     val allSnippets: List<CodeSnippet> get() = customSnippets + EmmetAndCompletion.builtInSnippets
 }
 
+@androidx.compose.runtime.Stable
 class IdeViewModel(application: Application) : AndroidViewModel(application) {
 
     val fileRepository = ProjectFileRepository(application)

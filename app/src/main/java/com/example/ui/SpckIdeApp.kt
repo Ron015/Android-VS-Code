@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,7 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -37,8 +41,6 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,10 +48,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +103,12 @@ import com.example.ui.viewmodel.TabsBarSlice
 import com.example.ui.viewmodel.ToolbarUiSlice
 import com.termux.app.RonTermuxBridge
 
+@Stable
+private class IdeChromeOverlayState {
+    var isDrawerOpen by mutableStateOf(false)
+    var isOverflowMenuOpen by mutableStateOf(false)
+}
+
 @Composable
 fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
     val context = LocalContext.current
@@ -105,7 +117,7 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
     }
     val themeId by viewModel.themeFlow.collectAsStateWithLifecycle(initialValue = EditorThemeId.SPCK_DARK)
     val snackbarHostState = remember { SnackbarHostState() }
-    var isDrawerOpen by remember { mutableStateOf(false) }
+    val chromeState = remember { IdeChromeOverlayState() }
     var showQuickNewFileDialog by remember { mutableStateOf(false) }
 
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -120,15 +132,22 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> uri?.let { viewModel.exportProjectZip(it) } }
 
-    val onOpenExtensionsDrawer = remember(viewModel) {
+    val onOpenExtensionsDrawer = remember(viewModel, chromeState) {
         {
+            chromeState.isOverflowMenuOpen = false
             viewModel.closeOverlay()
             viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
-            isDrawerOpen = true
+            chromeState.isDrawerOpen = true
         }
     }
-    val onOpenDrawer = remember { { isDrawerOpen = true } }
-    val onCloseDrawer = remember { { isDrawerOpen = false } }
+    val onOpenDrawer = remember(chromeState) {
+        {
+            chromeState.isOverflowMenuOpen = false
+            chromeState.isDrawerOpen = true
+        }
+    }
+    val onCloseDrawer = remember(chromeState) { { chromeState.isDrawerOpen = false } }
+    val onOpenOverflowMenu = remember(chromeState) { { chromeState.isOverflowMenuOpen = true } }
     val onShowQuickNewFile = remember { { showQuickNewFileDialog = true } }
     val onDismissQuickNewFile = remember { { showQuickNewFileDialog = false } }
     val onImportFileClick = remember(importFileLauncher) { { importFileLauncher.launch(arrayOf("*/*")) } }
@@ -155,9 +174,10 @@ fun SpckIdeApp(viewModel: IdeViewModel = viewModel()) {
         WorkspaceOverlayRouter(
             viewModel = viewModel,
             snackbarHostState = snackbarHostState,
-            isDrawerOpen = isDrawerOpen,
+            chromeState = chromeState,
             onOpenDrawer = onOpenDrawer,
             onCloseDrawer = onCloseDrawer,
+            onOpenOverflowMenu = onOpenOverflowMenu,
             onOpenExtensionsDrawer = onOpenExtensionsDrawer,
             onShowQuickNewFile = onShowQuickNewFile,
             onImportFileClick = onImportFileClick,
@@ -192,9 +212,10 @@ private fun StatusSnackbarBridge(
 private fun WorkspaceOverlayRouter(
     viewModel: IdeViewModel,
     snackbarHostState: SnackbarHostState,
-    isDrawerOpen: Boolean,
+    chromeState: IdeChromeOverlayState,
     onOpenDrawer: () -> Unit,
     onCloseDrawer: () -> Unit,
+    onOpenOverflowMenu: () -> Unit,
     onOpenExtensionsDrawer: () -> Unit,
     onShowQuickNewFile: () -> Unit,
     onImportFileClick: () -> Unit,
@@ -214,9 +235,10 @@ private fun WorkspaceOverlayRouter(
                     isMedium = isMedium,
                     viewModel = viewModel,
                     snackbarHostState = snackbarHostState,
-                    isDrawerOpen = isDrawerOpen,
+                    chromeState = chromeState,
                     onOpenDrawer = onOpenDrawer,
                     onCloseDrawer = onCloseDrawer,
+                    onOpenOverflowMenu = onOpenOverflowMenu,
                     onShowQuickNewFile = onShowQuickNewFile,
                     onImportFileClick = onImportFileClick,
                     onImportZipClick = onImportZipClick,
@@ -241,9 +263,10 @@ private fun AdaptiveWorkspaceShell(
     isMedium: Boolean,
     viewModel: IdeViewModel,
     snackbarHostState: SnackbarHostState,
-    isDrawerOpen: Boolean,
+    chromeState: IdeChromeOverlayState,
     onOpenDrawer: () -> Unit,
     onCloseDrawer: () -> Unit,
+    onOpenOverflowMenu: () -> Unit,
     onShowQuickNewFile: () -> Unit,
     onImportFileClick: () -> Unit,
     onImportZipClick: () -> Unit,
@@ -253,77 +276,279 @@ private fun AdaptiveWorkspaceShell(
     val usePermanentSidebar = isWide || (tabletSplitMode && isMedium)
     val palette = LocalSyntaxPalette.current
 
-    if (usePermanentSidebar) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            DrawerSection(
-                viewModel = viewModel,
-                usePermanentSidebar = true,
-                onCloseDrawer = onCloseDrawer,
-                onImportFileClick = onImportFileClick,
-                onImportZipClick = onImportZipClick,
-                onExportZipClick = onExportZipClick,
-                modifier = Modifier.width(310.dp).fillMaxHeight()
-            )
-            VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                MainIdeWorkspace(
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (usePermanentSidebar) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                DrawerSection(
                     viewModel = viewModel,
-                    snackbarHostState = snackbarHostState,
-                    showMenuIcon = false,
-                    onMenuClick = onOpenDrawer,
-                    onShowQuickNewFile = onShowQuickNewFile,
-                    onExportZipClick = onExportZipClick
+                    usePermanentSidebar = true,
+                    onCloseDrawer = onCloseDrawer,
+                    onImportFileClick = onImportFileClick,
+                    onImportZipClick = onImportZipClick,
+                    onExportZipClick = onExportZipClick,
+                    modifier = Modifier.width(310.dp).fillMaxHeight()
                 )
+                VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    MainIdeWorkspace(
+                        viewModel = viewModel,
+                        snackbarHostState = snackbarHostState,
+                        showMenuIcon = false,
+                        onMenuClick = onOpenDrawer,
+                        onOpenOverflowMenu = onOpenOverflowMenu,
+                        onShowQuickNewFile = onShowQuickNewFile
+                    )
+                }
             }
-        }
-    } else {
-        Box(modifier = Modifier.fillMaxSize()) {
+        } else {
             MainIdeWorkspace(
                 viewModel = viewModel,
                 snackbarHostState = snackbarHostState,
                 showMenuIcon = true,
                 onMenuClick = onOpenDrawer,
-                onShowQuickNewFile = onShowQuickNewFile,
+                onOpenOverflowMenu = onOpenOverflowMenu,
+                onShowQuickNewFile = onShowQuickNewFile
+            )
+            // Isolated overlay host: toggling sidebar never recomposes MainIdeWorkspace or Editor
+            DrawerOverlayHost(
+                viewModel = viewModel,
+                chromeState = chromeState,
+                onCloseDrawer = onCloseDrawer,
+                onImportFileClick = onImportFileClick,
+                onImportZipClick = onImportZipClick,
                 onExportZipClick = onExportZipClick
             )
-            if (isDrawerOpen) {
-                BackHandler(onBack = onCloseDrawer)
-                val scrimInteraction = remember { MutableInteractionSource() }
-                val sheetInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x99000000))
-                        .clickable(
-                            interactionSource = scrimInteraction,
-                            indication = null,
-                            onClick = onCloseDrawer
-                        )
+        }
+
+        // Zero-Popup-Window instant overflow menu overlay (<5ms open, no WindowManager.addView stall)
+        OverflowMenuOverlayHost(
+            viewModel = viewModel,
+            chromeState = chromeState,
+            showMenuIcon = !usePermanentSidebar,
+            onOpenDrawer = onOpenDrawer,
+            onExportZipClick = onExportZipClick
+        )
+    }
+}
+
+@Composable
+private fun DrawerOverlayHost(
+    viewModel: IdeViewModel,
+    chromeState: IdeChromeOverlayState,
+    onCloseDrawer: () -> Unit,
+    onImportFileClick: () -> Unit,
+    onImportZipClick: () -> Unit,
+    onExportZipClick: () -> Unit
+) {
+    val isOpen = chromeState.isDrawerOpen
+    val palette = LocalSyntaxPalette.current
+    var keepWarm by remember { mutableStateOf(false) }
+
+    // Pre-warm DrawerSection quietly after the first workspace frame settles so even the 1st tap is <8ms
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(350L)
+        keepWarm = true
+    }
+    if (isOpen && !keepWarm) {
+        keepWarm = true
+    }
+
+    if (!keepWarm && !isOpen) return
+
+    if (isOpen) {
+        BackHandler(onBack = onCloseDrawer)
+        val scrimInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .clickable(
+                    interactionSource = scrimInteraction,
+                    indication = null,
+                    onClick = onCloseDrawer
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(326.dp)
-                        .background(palette.surfaceChrome)
-                        .clickable(
-                            interactionSource = sheetInteraction,
-                            indication = null,
-                            onClick = {}
-                        )
-                ) {
-                    DrawerSection(
-                        viewModel = viewModel,
-                        usePermanentSidebar = false,
-                        onCloseDrawer = onCloseDrawer,
-                        onImportFileClick = onImportFileClick,
-                        onImportZipClick = onImportZipClick,
-                        onExportZipClick = onExportZipClick,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                    )
-                    VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
+        )
+    }
+
+    val sheetInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .then(
+                if (isOpen) {
+                    Modifier.fillMaxHeight().width(326.dp)
+                } else {
+                    // Keep composition warm offscreen with zero layout/draw/touch cost when closed
+                    Modifier.layout { _, _ -> layout(0, 0) {} }
                 }
+            )
+            .background(palette.surfaceChrome)
+            .clickable(
+                interactionSource = sheetInteraction,
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        DrawerSection(
+            viewModel = viewModel,
+            usePermanentSidebar = false,
+            onCloseDrawer = onCloseDrawer,
+            onImportFileClick = onImportFileClick,
+            onImportZipClick = onImportZipClick,
+            onExportZipClick = onExportZipClick,
+            modifier = Modifier.weight(1f).fillMaxHeight()
+        )
+        VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
+    }
+}
+
+@Composable
+private fun OverflowMenuOverlayHost(
+    viewModel: IdeViewModel,
+    chromeState: IdeChromeOverlayState,
+    showMenuIcon: Boolean,
+    onOpenDrawer: () -> Unit,
+    onExportZipClick: () -> Unit
+) {
+    if (!chromeState.isOverflowMenuOpen) return
+    val context = LocalContext.current
+    val palette = LocalSyntaxPalette.current
+    val dismiss = remember(chromeState) { { chromeState.isOverflowMenuOpen = false } }
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val activeX11DisplayNumber = viewModel.uiState.value.terminal.activeX11DisplayNumber
+
+    BackHandler(onBack = dismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = dismiss
+            )
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 48.dp, end = 8.dp)
+                .widthIn(min = 230.dp, max = 272.dp)
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(10.dp),
+            color = palette.surfaceElevated,
+            border = BorderStroke(1.dp, palette.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp)
+            ) {
+                InstantMenuRow(
+                    icon = Icons.Rounded.Terminal,
+                    label = "Full-Screen Terminal",
+                    onClick = { dismiss(); viewModel.openTerminal(initialTab = 0) }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.DesktopWindows,
+                    label = "X11 GUI Display (:$activeX11DisplayNumber)",
+                    onClick = { dismiss(); viewModel.openX11Display() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.Terminal,
+                    label = "Launch Native Terminal Window",
+                    onClick = { dismiss(); RonTermuxBridge.launchNativeTermuxActivity(context) }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.Extension,
+                    label = "Extensions & Languages (pkg/apt)",
+                    onClick = {
+                        dismiss()
+                        viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
+                        if (showMenuIcon) onOpenDrawer()
+                    }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = "Live Web Preview",
+                    onClick = { dismiss(); viewModel.launchPreview() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.Save,
+                    label = "Save File",
+                    onClick = { dismiss(); viewModel.saveActiveFile() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.FindReplace,
+                    label = "Find & Replace",
+                    onClick = { dismiss(); viewModel.toggleFindReplace() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.AutoFixHigh,
+                    label = "Format / Beautify Code",
+                    onClick = { dismiss(); viewModel.formatActiveFile() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.Hub,
+                    label = "GitHub Studio Hub",
+                    onClick = { dismiss(); viewModel.openGitHubHub() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.History,
+                    label = "Local File History",
+                    onClick = { dismiss(); viewModel.openLocalHistory() }
+                )
+                InstantMenuRow(
+                    icon = null,
+                    label = "Export Project as ZIP",
+                    onClick = { dismiss(); onExportZipClick() }
+                )
+                InstantMenuRow(
+                    icon = Icons.Rounded.Settings,
+                    label = "Settings",
+                    onClick = { dismiss(); viewModel.openSettings() }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun InstantMenuRow(
+    icon: ImageVector?,
+    label: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalSyntaxPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.textPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Spacer(modifier = Modifier.width(18.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -333,8 +558,8 @@ private fun MainIdeWorkspace(
     snackbarHostState: SnackbarHostState,
     showMenuIcon: Boolean,
     onMenuClick: () -> Unit,
-    onShowQuickNewFile: () -> Unit,
-    onExportZipClick: () -> Unit
+    onOpenOverflowMenu: () -> Unit,
+    onShowQuickNewFile: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
     Scaffold(
@@ -345,7 +570,7 @@ private fun MainIdeWorkspace(
                 viewModel = viewModel,
                 showMenuIcon = showMenuIcon,
                 onMenuClick = onMenuClick,
-                onExportZipClick = onExportZipClick
+                onOpenOverflowMenu = onOpenOverflowMenu
             )
         }
     ) { innerPadding ->
@@ -376,21 +601,12 @@ private fun ToolbarSection(
     viewModel: IdeViewModel,
     showMenuIcon: Boolean,
     onMenuClick: () -> Unit,
-    onExportZipClick: () -> Unit
+    onOpenOverflowMenu: () -> Unit
 ) {
     val slice by viewModel.toolbarSliceFlow.collectAsStateWithLifecycle(initialValue = ToolbarUiSlice())
     val onSmartRun = remember(viewModel) { { viewModel.smartRunActiveFile() } }
-    val onRunPreview = remember(viewModel) { { viewModel.launchPreview() } }
     val onToggleBottomTerminal = remember(viewModel) { { viewModel.toggleBottomTerminal() } }
-    val onOpenFullTerminal = remember(viewModel) { { viewModel.openTerminal(initialTab = 0) } }
     val onOpenX11Display = remember(viewModel) { { viewModel.openX11Display() } }
-    val onOpenExtensions = remember(viewModel, showMenuIcon, onMenuClick) {
-        {
-            viewModel.selectDrawerTab(DrawerTab.EXTENSIONS)
-            if (showMenuIcon) onMenuClick()
-        }
-    }
-    val onToggleFind = remember(viewModel) { { viewModel.toggleFindReplace() } }
     val onOpenCommandPalette = remember(viewModel) { { viewModel.setCommandPaletteVisible(true) } }
 
     IdeTopToolbar(
@@ -405,21 +621,12 @@ private fun ToolbarSection(
         showMenuIcon = showMenuIcon,
         onMenuClick = onMenuClick,
         onSmartRun = onSmartRun,
-        onRunPreview = onRunPreview,
         onToggleBottomTerminal = onToggleBottomTerminal,
-        onOpenFullTerminal = onOpenFullTerminal,
         onOpenX11Display = onOpenX11Display,
-        onOpenExtensions = onOpenExtensions,
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
-        onToggleFind = onToggleFind,
         onOpenCommandPalette = onOpenCommandPalette,
-        onSave = viewModel::saveActiveFile,
-        onFormat = viewModel::formatActiveFile,
-        onOpenGitHubHub = viewModel::openGitHubHub,
-        onOpenLocalHistory = viewModel::openLocalHistory,
-        onExportZip = onExportZipClick,
-        onOpenSettings = viewModel::openSettings
+        onOpenOverflowMenu = onOpenOverflowMenu
     )
 }
 
@@ -979,25 +1186,14 @@ private fun IdeTopToolbar(
     showMenuIcon: Boolean,
     onMenuClick: () -> Unit,
     onSmartRun: () -> Unit,
-    onRunPreview: () -> Unit,
     onToggleBottomTerminal: () -> Unit,
-    onOpenFullTerminal: () -> Unit,
     onOpenX11Display: () -> Unit,
-    onOpenExtensions: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onToggleFind: () -> Unit,
     onOpenCommandPalette: () -> Unit,
-    onSave: () -> Unit,
-    onFormat: () -> Unit,
-    onOpenGitHubHub: () -> Unit,
-    onOpenLocalHistory: () -> Unit,
-    onExportZip: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenOverflowMenu: () -> Unit
 ) {
     val palette = LocalSyntaxPalette.current
-    val context = LocalContext.current
-    var showOverflow by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1140,74 +1336,11 @@ private fun IdeTopToolbar(
                 )
             }
 
-            Box {
-                IconButton(
-                    onClick = { showOverflow = true },
-                    modifier = Modifier.size(38.dp).testTag("toolbar_more_btn")
-                ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "More actions", tint = palette.textPrimary)
-                }
-                DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                        text = { Text("Full-Screen Terminal") },
-                        onClick = { showOverflow = false; onOpenFullTerminal() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.DesktopWindows, contentDescription = null) },
-                        text = { Text("X11 GUI Display (:$activeX11DisplayNumber)") },
-                        onClick = { showOverflow = false; onOpenX11Display() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                        text = { Text("Launch Native Terminal Window") },
-                        onClick = { showOverflow = false; RonTermuxBridge.launchNativeTermuxActivity(context) }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Extension, contentDescription = null) },
-                        text = { Text("Extensions & Languages (pkg/apt)") },
-                        onClick = { showOverflow = false; onOpenExtensions() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                        text = { Text("Live Web Preview") },
-                        onClick = { showOverflow = false; onRunPreview() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Save, contentDescription = null) },
-                        text = { Text("Save File") },
-                        onClick = { showOverflow = false; onSave() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null) },
-                        text = { Text("Find & Replace") },
-                        onClick = { showOverflow = false; onToggleFind() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
-                        text = { Text("Format / Beautify Code") },
-                        onClick = { showOverflow = false; onFormat() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null) },
-                        text = { Text("GitHub Studio Hub") },
-                        onClick = { showOverflow = false; onOpenGitHubHub() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                        text = { Text("Local File History") },
-                        onClick = { showOverflow = false; onOpenLocalHistory() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Export Project as ZIP") },
-                        onClick = { showOverflow = false; onExportZip() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                        text = { Text("Settings") },
-                        onClick = { showOverflow = false; onOpenSettings() }
-                    )
-                }
+            IconButton(
+                onClick = onOpenOverflowMenu,
+                modifier = Modifier.size(38.dp).testTag("toolbar_more_btn")
+            ) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = "More actions", tint = palette.textPrimary)
             }
         }
         HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)

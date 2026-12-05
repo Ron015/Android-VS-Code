@@ -225,12 +225,7 @@ fun CodeEditorPane(
         return
     }
 
-    val verticalScroll = rememberScrollState()
-    val horizontalScroll = rememberScrollState()
     val codeFontFamily = settings.fontChoice.toFontFamily()
-    val fontSize = settings.fontSizeSp.sp
-    val lineHeight = (settings.fontSizeSp * 1.48f).sp
-
     val text = activeTab.content.text
     val cursor = activeTab.content.selection.start.coerceIn(0, text.length)
     val lineCount = remember(text) {
@@ -250,54 +245,6 @@ fun CodeEditorPane(
     val currentCol = remember(text, cursor) {
         val lastNl = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0))
         cursor - lastNl
-    }
-
-    val lineNumbersBaseText = remember(lineCount) {
-        val sb = StringBuilder(lineCount * 5)
-        for (i in 1..lineCount) {
-            if (i > 1) sb.append('\n')
-            sb.append(i)
-        }
-        sb.toString()
-    }
-    val maxHighlightedGutterLines = if (DevicePerformanceProfile.isLowEndDevice) 400 else 1200
-    val highlightLineKey = if (settings.highlightActiveLine && lineCount <= maxHighlightedGutterLines) currentLine else -1
-    val lineNumbersAnnotated = remember(lineNumbersBaseText, highlightLineKey, palette.accent) {
-        if (highlightLineKey !in 1..lineCount) {
-            androidx.compose.ui.text.AnnotatedString(lineNumbersBaseText)
-        } else {
-            val builder = androidx.compose.ui.text.AnnotatedString.Builder(lineNumbersBaseText)
-            var lineIdx = 1
-            var start = 0
-            val len = lineNumbersBaseText.length
-            while (lineIdx < highlightLineKey && start < len) {
-                val nl = lineNumbersBaseText.indexOf('\n', start)
-                if (nl < 0) break
-                start = nl + 1
-                lineIdx++
-            }
-            if (lineIdx == highlightLineKey && start < len) {
-                val end = lineNumbersBaseText.indexOf('\n', start).let { if (it < 0) len else it }
-                builder.addStyle(
-                    androidx.compose.ui.text.SpanStyle(
-                        color = palette.accent,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    start,
-                    end
-                )
-            }
-            builder.toAnnotatedString()
-        }
-    }
-
-    val transformation = remember(activeTab.language, palette, findQuery, findCaseSensitive, showFindReplace) {
-        SyntaxHighlightTransformation(
-            language = activeTab.language,
-            palette = palette,
-            searchHighlightQuery = if (showFindReplace) findQuery else "",
-            searchCaseSensitive = findCaseSensitive
-        )
     }
 
     Column(
@@ -359,73 +306,21 @@ fun CodeEditorPane(
             }
         }
 
-        // Scrollable Line Gutter + Syntax-Highlighted Code Canvas
-        Box(
+        // Native AOT Android Code Editor + Sticky Canvas Line Gutter (zero Compose scroll lag)
+        NativeCodeEditorSurface(
+            fileKey = activeTab.relativePath,
+            value = activeTab.content,
+            language = activeTab.language,
+            settings = settings,
+            palette = palette,
+            searchHighlightQuery = if (showFindReplace) findQuery else "",
+            searchCaseSensitive = findCaseSensitive,
+            onValueChange = onValueChange,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(verticalScroll)
-            ) {
-                if (settings.showLineNumbers) {
-                    Box(
-                        modifier = Modifier
-                            .background(palette.gutterBg)
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
-                            .widthIn(min = 34.dp),
-                        contentAlignment = Alignment.TopEnd
-                    ) {
-                        Text(
-                            text = lineNumbersAnnotated,
-                            style = TextStyle(
-                                fontFamily = codeFontFamily,
-                                fontSize = fontSize,
-                                lineHeight = lineHeight,
-                                color = palette.gutterText,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End
-                            )
-                        )
-                    }
-                    VerticalDivider(color = palette.borderSubtle, thickness = 1.dp)
-                }
-
-                val fieldModifier = if (settings.wordWrap) {
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                } else {
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .horizontalScroll(horizontalScroll)
-                        .widthIn(min = 900.dp)
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                }
-
-                BasicTextField(
-                    value = activeTab.content,
-                    onValueChange = onValueChange,
-                    modifier = fieldModifier.testTag("code_editor_input"),
-                    textStyle = TextStyle(
-                        fontFamily = codeFontFamily,
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        color = palette.textPrimary
-                    ),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Ascii
-                    ),
-                    cursorBrush = SolidColor(palette.accent),
-                    visualTransformation = transformation
-                )
-            }
-        }
+                .testTag("code_editor_input")
+        )
 
         // Autocomplete, Block & Emmet Suggestion Strip
         if (settings.showAutocomplete && completions.isNotEmpty()) {
