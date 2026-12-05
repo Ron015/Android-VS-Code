@@ -30,3 +30,31 @@
 -keep class kotlin.Metadata {
     *;
 }
+
+# ==========================================
+# OkHttp - Optional TLS Providers
+# ==========================================
+
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.bouncycastle.jce.**
+
+-dontwarn org.conscrypt.**
+
+-dontwarn org.openjsse.**
+
+# ==========================================
+# Preserve JNI methods
+# ==========================================
+
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+# ==========================================
+# Preserve annotations
+# ==========================================
+
+-keepattributes *Annotation*
+-keepattributes Signature
+-keepattributes InnerClasses
+-keepattributes EnclosingMethod
