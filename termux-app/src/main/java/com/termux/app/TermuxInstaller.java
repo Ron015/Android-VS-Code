@@ -682,25 +682,70 @@ final class TermuxInstaller {
             conf.append("Dir::Etc::trusted \"").append(newPrefixPath).append("/etc/apt/trusted.gpg\";\n");
             conf.append("Dir::Etc::trustedparts \"").append(newPrefixPath).append("/etc/apt/trusted.gpg.d\";\n");
             conf.append("Dir::Log \"").append(newPrefixPath).append("/var/log/apt\";\n");
+            conf.append("Dir::State::extended_states \"").append(newPrefixPath).append("/var/lib/apt/extended_states\";\n");
+            conf.append("Dir::Cache::pkgcache \"").append(newPrefixPath).append("/var/cache/apt/pkgcache.bin\";\n");
+            conf.append("Dir::Cache::srcpkgcache \"").append(newPrefixPath).append("/var/cache/apt/srcpkgcache.bin\";\n");
             conf.append("Dir::Bin::methods \"").append(newPrefixPath).append("/lib/apt/methods\";\n");
+            conf.append("Dir::Bin::apt-helper \"").append(newPrefixPath).append("/lib/apt/apt-helper\";\n");
             conf.append("Dir::Bin::solvers:: \"").append(newPrefixPath).append("/lib/apt/solvers\";\n");
             conf.append("Dir::Bin::planners:: \"").append(newPrefixPath).append("/lib/apt/planners\";\n");
             conf.append("Dir::Bin::dpkg \"").append(newPrefixPath).append("/bin/dpkg\";\n");
+            conf.append("Dir::Bin::apt-key \"").append(newPrefixPath).append("/bin/apt-key\";\n");
             conf.append("Dir::Bin::gpg \"").append(newPrefixPath).append("/bin/gpgv\";\n");
+            conf.append("Dir::Bin::sh \"").append(newPrefixPath).append("/bin/sh\";\n");
+            conf.append("Apt::Key::gpgvcommand \"").append(newPrefixPath).append("/bin/gpgv\";\n");
+            conf.append("Acquire::Languages \"none\";\n");
             conf.append("Acquire::https::CaInfo \"").append(certPath).append("\";\n");
             conf.append("Acquire::https::Verify-Peer \"true\";\n");
             conf.append("Acquire::https::Verify-Host \"true\";\n");
             if (!"/data/data/com.termux/files".equals(newFilesPath)) {
+                // Write post-dpkg hook so upgraded/installed .deb scripts (apt-key, pkg, etc.)
+                // automatically relocate hardcoded /data/data/com.termux/files paths to this app's prefix.
+                File libexecDir = new File(prefixDir, "libexec");
+                libexecDir.mkdirs();
+                File postDpkgHook = new File(libexecDir, "ronide-post-dpkg.sh");
+                String hookScript =
+                    "#!" + newPrefixPath + "/bin/sh\n" +
+                    "OLD=\"/data/data/com.termux/files\"\n" +
+                    "NEW=\"" + newFilesPath + "\"\n" +
+                    "[ \"$OLD\" = \"$NEW\" ] && exit 0\n" +
+                    "for d in \"" + newPrefixPath + "/bin\" \"" + newPrefixPath + "/etc/apt\" \"" + newPrefixPath + "/etc/profile.d\" \"" + newPrefixPath + "/libexec\"; do\n" +
+                    "  [ -d \"$d\" ] || continue\n" +
+                    "  for f in \"$d\"/*; do\n" +
+                    "    [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue\n" +
+                    "    if grep -qI \"$OLD\" \"$f\" 2>/dev/null; then\n" +
+                    "      tmp=\"$f.ronide.tmp\"\n" +
+                    "      if sed \"s|$OLD|$NEW|g\" \"$f\" > \"$tmp\" 2>/dev/null; then\n" +
+                    "        cat \"$tmp\" > \"$f\" 2>/dev/null || true\n" +
+                    "      fi\n" +
+                    "      rm -f \"$tmp\"\n" +
+                    "    fi\n" +
+                    "  done\n" +
+                    "done\n" +
+                    "exit 0\n";
+                try (FileOutputStream hfos = new FileOutputStream(postDpkgHook)) {
+                    hfos.write(hookScript.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                //noinspection OctalInteger
+                Os.chmod(postDpkgHook.getAbsolutePath(), 0700);
+
                 conf.append("DPkg::Options {\n");
                 conf.append("  \"--admindir=").append(newPrefixPath).append("/var/lib/dpkg\";\n");
                 conf.append("  \"--instdir=").append(dpkgRootDir.getAbsolutePath()).append("\";\n");
                 conf.append("  \"--force-script-chrootless\";\n");
                 conf.append("};\n");
+                conf.append("DPkg::Post-Invoke {\"").append(postDpkgHook.getAbsolutePath()).append("\";};\n");
             } else {
                 conf.append("DPkg::Options {\"--admindir=").append(newPrefixPath).append("/var/lib/dpkg\";};\n");
             }
             try (FileOutputStream fos = new FileOutputStream(ronConf)) {
                 fos.write(conf.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            // Ensure apt-key is relocated and executable right away
+            File aptKeyFile = new File(prefixDir, "bin/apt-key");
+            if (aptKeyFile.isFile()) {
+                //noinspection OctalInteger
+                Os.chmod(aptKeyFile.getAbsolutePath(), 0700);
             }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Failed writing 99-ronide.conf: " + e.getMessage());

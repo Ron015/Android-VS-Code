@@ -99,7 +99,7 @@ object IdeFirstTimeSetupRunner {
         val homeDir = TermuxConstants.TERMUX_HOME_DIR.apply { mkdirs() }
         val tmpDir = TermuxConstants.TERMUX_TMP_PREFIX_DIR.apply { mkdirs() }
 
-        RonTermuxBridge.ensureOfficialAptConfig(prefixDir)
+        RonTermuxBridge.relocatePrefixScripts(prefixDir)
 
         val bashBin = File(prefixBin, "bash").takeIf { it.exists() }
             ?: File(prefixBin, "sh").takeIf { it.exists() }
@@ -114,7 +114,7 @@ object IdeFirstTimeSetupRunner {
         }
 
         val script = """
-            set -o pipefail
+            set -euo pipefail
             echo "__RONIDE_PHASE__:1:Updating package index..."
             apt-get update -o Acquire::Retries=2 -o Dpkg::Progress-Fancy=0
             echo "__RONIDE_PHASE__:2:Upgrading installed packages..."

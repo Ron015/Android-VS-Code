@@ -80,6 +80,10 @@ object RonTermuxBridge {
         TermuxInstaller.ensureOfficialAptConfig(prefixDir)
     }
 
+    fun relocatePrefixScripts(prefixDir: File) {
+        TermuxInstaller.relocatePrefixScripts(prefixDir)
+    }
+
     fun launchNativeTermuxActivity(context: Context) {
         val intent = Intent(context, TermuxActivity::class.java).apply {
             if (context !is Activity) {
