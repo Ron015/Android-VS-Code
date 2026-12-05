@@ -1,31 +1,33 @@
 
-name: Fast Android Debug APK
+name: Fast Android Release APK
 
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Android Debug APK
+    name: Build Signed Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      # Checkout
+      # Checkout source
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      # JDK 17
+      # Setup JDK 17
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
@@ -33,7 +35,7 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # Gradle caching
+      # Gradle cache
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -50,60 +52,145 @@ jobs:
           restore-keys: |
             android-sdk-${{ runner.os }}-
 
-      # Debug keystore
-      - name: Generate Debug Keystore
+      # Detect app version
+      - name: Get App Version
+        id: version
+        shell: bash
         run: |
-          keytool -genkeypair \
-            -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          VERSION=""
 
-      # Build APK
-      - name: Build Debug APK
+          if [ -f app/build.gradle.kts ]; then
+            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]*=' app/build.gradle.kts \
+              | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          elif [ -f app/build.gradle ]; then
+            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]+' app/build.gradle \
+              | sed -E "s/.*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/")
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: Could not detect versionName."
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          echo "App Version: $VERSION"
+          echo "Release Tag: $TAG"
+
+      # Prevent duplicate releases
+      - name: Check Existing Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "ERROR: Release $TAG already exists."
+            echo "Increment versionName before publishing another release."
+            exit 1
+          fi
+
+      # Setup release keystore
+      - name: Setup Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || {
+            echo "Missing RELEASE_KEYSTORE_BASE64"
+            exit 1
+          }
+
+          echo "$KEYSTORE_BASE64" | base64 --decode \
+            > "$RUNNER_TEMP/release.jks"
+
+          test -s "$RUNNER_TEMP/release.jks"
+
+      # Build signed release APK
+      - name: Build Release APK
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
 
-          ./gradlew :app:assembleDebug \
+          ./gradlew :app:assembleRelease \
             --build-cache \
             --parallel \
             --no-daemon \
             --configure-on-demand
 
-      # Prepare output
+      # Verify APK signature
+      - name: Verify APK Signature
+        run: |
+          APK=$(find app/build/outputs/apk/release \
+            -name "*.apk" -type f | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: Release APK not found."
+            exit 1
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+      # Prepare release files
       - name: Prepare APK
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p release
 
-          cp app/build/outputs/apk/debug/*.apk release/
+          APK=$(find app/build/outputs/apk/release \
+            -name "*.apk" -type f | head -n 1)
+
+          cp "$APK" "release/Android-VS-Code-${VERSION}.apk"
 
           cd release
-          for file in *.apk; do
-            mv "$file" "Android-VS-Code-${GITHUB_REF_NAME}.apk"
-            break
-          done
 
+          sha256sum *.apk > SHA256SUMS.txt
+
+          echo "Release files:"
           ls -lh
 
-      # Upload artifact
-      - name: Upload Debug APK
+      # Upload workflow artifact
+      - name: Upload Release Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Android-VS-Code-Debug-APK
-          path: release/*.apk
+          name: Android-VS-Code-${{ steps.version.outputs.version }}
+          path: release/*
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
 
-      # GitHub Release
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release/*.apk
-          generate_release_notes: true
+      # Automatically create tag and GitHub Release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+
+          gh release create "$TAG" \
+            release/*.apk \
+            release/SHA256SUMS.txt \
+            --title "Android VS Code v${VERSION}" \
+            --generate-notes \
+            --latest
+
+      # Cleanup keystore
+      - name: Cleanup Keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
