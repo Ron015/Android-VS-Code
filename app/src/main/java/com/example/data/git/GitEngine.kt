@@ -25,10 +25,12 @@ class GitEngine(
     val apiClient: GitHubApiClient = GitHubApiClient()
 ) {
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun gitDir(projectId: String): File =
         File(fileRepo.getProjectDir(projectId), ProjectFileRepository.GIT_DIR)

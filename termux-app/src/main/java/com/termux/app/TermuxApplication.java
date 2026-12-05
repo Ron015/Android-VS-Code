@@ -14,8 +14,10 @@ public class TermuxApplication extends Application {
         // Set crash handler for the app
         TermuxCrashUtils.setCrashHandler(this);
 
-        // Set log level for the app
-        setLogLevel();
+        // Set log level off the main thread to avoid blocking first frame with disk SharedPreferences I/O
+        Thread initThread = new Thread(this::setLogLevel, "ronide-app-init");
+        initThread.setDaemon(true);
+        initThread.start();
     }
 
     private void setLogLevel() {

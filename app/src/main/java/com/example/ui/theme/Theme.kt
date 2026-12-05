@@ -70,7 +70,7 @@ fun SpckStudioTheme(
     themeId: EditorThemeId = EditorThemeId.SPCK_DARK,
     content: @Composable () -> Unit
 ) {
-    val bundle = IdeThemes.get(themeId)
+    val bundle = androidx.compose.runtime.remember(themeId) { IdeThemes.get(themeId) }
     CompositionLocalProvider(
         LocalSyntaxPalette provides bundle.syntax,
         LocalRippleConfiguration provides null,

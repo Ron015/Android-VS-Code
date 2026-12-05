@@ -107,14 +107,14 @@ object TermuxRuntimeRegistry {
         ),
         TermuxExtensionPkg(
             id = "openjdk",
-            displayName = "Java (OpenJDK 17)",
-            pkgName = "openjdk-17",
+            displayName = "Java (OpenJDK 21)",
+            pkgName = "openjdk-21",
             description = "OpenJDK compiler (javac) & JVM runtime",
             category = TermuxPkgCategory.COMPILERS,
             language = CodeLanguage.JAVA,
             binaries = listOf("javac", "java"),
-            installCommand = "pkg install -y openjdk-17 || apt install -y openjdk-17",
-            uninstallCommand = "pkg uninstall -y openjdk-17 || apt remove -y openjdk-17",
+            installCommand = "apt install -y openjdk-21 || apt install -y openjdk-17 || pkg install -y openjdk-21",
+            uninstallCommand = "apt remove -y openjdk-21 openjdk-17 || pkg uninstall -y openjdk-21",
             runCommandBuilder = { file, dir, base -> "javac -d \"\$TMPDIR\" $file && java -cp \"\$TMPDIR\":$dir '$base'" }
         ),
         TermuxExtensionPkg(
@@ -346,29 +346,29 @@ object TermuxRuntimeRegistry {
             installCommand = "pkg install -y vim nano || apt install -y vim nano",
             uninstallCommand = "pkg uninstall -y vim nano || apt remove -y vim nano"
         ),
-        // Pre-installed Repositories & Embedded Termux:X11 GUI Ecosystem
+        // Optional User Repo & Pre-installed X11 GUI Ecosystem
         TermuxExtensionPkg(
             id = "tur_repo",
-            displayName = "TUR Repository (Pre-installed)",
+            displayName = "TUR Repository (Optional)",
             pkgName = "tur-repo",
-            description = "Termux User Repository (code-server, firefox, chromium, extra runtimes & libs)",
+            description = "Community user repository (code-server, firefox, chromium, extra runtimes & libs)",
             category = TermuxPkgCategory.DEV_TOOLS,
             tab = TermuxCatalogTab.EXTENSIONS,
-            repo = TermuxAptRepo.TUR,
+            repo = TermuxAptRepo.MAIN,
             binaries = emptyList(),
-            installCommand = "pkg install -y tur-repo || pkg update",
-            uninstallCommand = "echo 'tur-repo is pre-installed by RonIDE'"
+            installCommand = "apt install -y tur-repo || pkg install -y tur-repo",
+            uninstallCommand = "apt remove -y tur-repo || pkg uninstall -y tur-repo"
         ),
         TermuxExtensionPkg(
             id = "x11_repo",
             displayName = "X11 Repository (Pre-installed)",
             pkgName = "x11-repo",
-            description = "Official Termux X11 GUI packages repository (XFCE4, Openbox, Tkinter, GTK, Qt)",
+            description = "Official X11 GUI packages repository (XFCE4, Openbox, Tkinter, GTK, Qt)",
             category = TermuxPkgCategory.DEV_TOOLS,
             tab = TermuxCatalogTab.EXTENSIONS,
             repo = TermuxAptRepo.X11,
             binaries = emptyList(),
-            installCommand = "pkg install -y x11-repo || pkg update",
+            installCommand = "apt install -y x11-repo || pkg install -y x11-repo",
             uninstallCommand = "echo 'x11-repo is pre-installed by RonIDE'"
         ),
         TermuxExtensionPkg(

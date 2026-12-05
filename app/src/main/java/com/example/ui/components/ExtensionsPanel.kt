@@ -190,7 +190,7 @@ fun ExtensionsPanel(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "TERMUX PACKAGES",
+                    text = "LINUX PACKAGES",
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
@@ -228,7 +228,7 @@ fun ExtensionsPanel(
             ) {
                 Icon(
                     Icons.Rounded.Refresh,
-                    contentDescription = "Sync Termux APT package list",
+                    contentDescription = "Sync APT package list",
                     tint = palette.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
@@ -456,7 +456,7 @@ fun ExtensionsPanel(
                     ) {
                         FlatBusyTag(text = "RUN", color = palette.accent)
                         Text(
-                            text = "Installing in Termux session... Tap to view live output",
+                            text = "Installing in Terminal session... Tap to view live output",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textPrimary,
                             modifier = Modifier.weight(1f)
@@ -487,7 +487,7 @@ fun ExtensionsPanel(
                         )
                         Text(
                             text = if (isLoadingRepo) {
-                                "Fetching live Termux APT packages..."
+                                "Fetching live APT packages..."
                             } else if (installedOnly) {
                                 "No installed ${selectedTab.label.lowercase()} yet"
                             } else {
@@ -867,7 +867,7 @@ fun MissingRuntimeInstallDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "To run ${prompt.fileName} directly inside Termux, install '${prompt.pkg.pkgName}' first.",
+                    text = "To run ${prompt.fileName} directly inside the Terminal, install '${prompt.pkg.pkgName}' first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textPrimary
                 )
@@ -894,7 +894,7 @@ fun MissingRuntimeInstallDialog(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Install via Termux & Run", fontWeight = FontWeight.Bold)
+                        Text("Install & Run", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = onInstallOnly,
@@ -902,7 +902,7 @@ fun MissingRuntimeInstallDialog(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Install in Termux Only")
+                        Text("Install Package Only")
                     }
                     if (cloudFallbackEnabled) {
                         OutlinedButton(

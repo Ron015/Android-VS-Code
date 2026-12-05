@@ -288,11 +288,11 @@ fun SettingsScreen(
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider(color = palette.borderSubtle)
                 Spacer(Modifier.height(12.dp))
-                SectionHeader("Termux & Multi-Language Runner")
+                SectionHeader("Terminal & Multi-Language Runner")
                 Spacer(Modifier.height(6.dp))
                 SettingToggleRow(
                     title = "Enable Wandbox Cloud Fallback (Secondary)",
-                    subtitle = "Disabled by default. Primary execution runs directly inside Termux via pkg/apt runtimes.",
+                    subtitle = "Disabled by default. Primary execution runs directly inside RonIDE Terminal via pkg/apt runtimes.",
                     checked = settings.enableCloudFallbackRunner,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(enableCloudFallbackRunner = v) } }
                 )

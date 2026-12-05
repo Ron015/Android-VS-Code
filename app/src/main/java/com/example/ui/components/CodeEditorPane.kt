@@ -1067,7 +1067,7 @@ private fun EmptyWorkspaceHero(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "Code Editor, Git, Termux & X11 Workspace",
+                    text = "Code Editor, Git, Linux Terminal & X11 Workspace",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.gutterText
                 )

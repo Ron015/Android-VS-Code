@@ -101,9 +101,9 @@ fun CommandPaletteDialog(
 
     val commands = remember(allFiles) {
         buildList {
-            add(PaletteCommand("smartrun", "Run Active File", "Auto-run Web Preview, Termux Shell, or Code Runner", Icons.Rounded.PlayArrow, onSmartRun))
-            add(PaletteCommand("termux_split", "Toggle Bottom Termux Panel", "Show/hide split Termux terminal under editor", Icons.Rounded.Terminal, onToggleBottomTerminal))
-            add(PaletteCommand("termux_full", "Open Full-Screen Termux Terminal", "Multi-session native Termux PTY", Icons.Rounded.Terminal, onOpenFullTerminal))
+            add(PaletteCommand("smartrun", "Run Active File", "Auto-run Web Preview, Linux Shell, or Code Runner", Icons.Rounded.PlayArrow, onSmartRun))
+            add(PaletteCommand("termux_split", "Toggle Bottom Terminal Panel", "Show/hide split Linux terminal under editor", Icons.Rounded.Terminal, onToggleBottomTerminal))
+            add(PaletteCommand("termux_full", "Open Full-Screen Terminal", "Multi-session native Linux PTY", Icons.Rounded.Terminal, onOpenFullTerminal))
             add(PaletteCommand("extensions", "Open Extensions & Languages", "Install Python, Node, Clang, Go, Rust via pkg/apt", Icons.Rounded.Extension, onOpenExtensions))
             add(PaletteCommand("run", "Run Live Web Preview", "Launch WebView preview & DevTools", Icons.Rounded.PlayArrow, onRunPreview))
             add(PaletteCommand("format", "Format / Beautify Code", "Auto-indent current file", Icons.Rounded.AutoFixHigh, onFormatCode))

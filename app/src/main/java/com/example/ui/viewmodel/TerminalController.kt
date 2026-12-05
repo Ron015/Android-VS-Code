@@ -17,6 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,12 +52,27 @@ class TerminalController(
 
     private val codeRunner = MultiLanguageRunner()
 
+    private data class SessionStateSlice(
+        val sessions: List<com.example.data.model.TermuxSessionMeta>,
+        val activeSessionId: String?,
+        val ctrlSticky: Boolean,
+        val altSticky: Boolean,
+        val fontSizeSp: Int
+    )
+
     private val x11HostListener = object : TermuxX11Manager.HostListener {
         override fun onDisplaysUpdated(
             displays: List<X11ProtocolTypes.DisplaySnapshot>,
             activeDisplayNumber: Int
         ) {
             val hasGui = displays.any { it.mappedWindows > 0 }
+            val current = uiState.value.terminal
+            if (current.x11Displays == displays &&
+                current.activeX11DisplayNumber == activeDisplayNumber &&
+                current.hasActiveX11Gui == hasGui
+            ) {
+                return
+            }
             uiState.update { s ->
                 val updatedOverlay = when (val cur = s.overlay) {
                     is WorkspaceOverlay.X11Display ->
@@ -89,50 +107,116 @@ class TerminalController(
     init {
         scope.launch {
             launch {
-                sessionManager.sessionList.collect { sessions ->
-                    uiState.update { it.copy(terminal = it.terminal.copy(sessions = sessions)) }
+                combine(
+                    sessionManager.sessionList,
+                    sessionManager.activeSessionId,
+                    sessionManager.ctrlSticky,
+                    sessionManager.altSticky,
+                    sessionManager.terminalFontSizeSp
+                ) { sessions, activeId, ctrlSticky, altSticky, fontSizeSp ->
+                    SessionStateSlice(sessions, activeId, ctrlSticky, altSticky, fontSizeSp)
                 }
-            }
-            launch {
-                sessionManager.activeSessionId.collect { activeId ->
-                    uiState.update { it.copy(terminal = it.terminal.copy(activeSessionId = activeId)) }
-                }
-            }
-            launch {
-                sessionManager.ctrlSticky.collect { sticky ->
-                    uiState.update { it.copy(terminal = it.terminal.copy(ctrlSticky = sticky)) }
-                }
-            }
-            launch {
-                sessionManager.altSticky.collect { sticky ->
-                    uiState.update { it.copy(terminal = it.terminal.copy(altSticky = sticky)) }
-                }
-            }
-            launch {
-                sessionManager.terminalFontSizeSp.collect { sp ->
-                    uiState.update { it.copy(terminal = it.terminal.copy(fontSizeSp = sp)) }
-                }
+                    .distinctUntilChanged()
+                    .flowOn(Dispatchers.Default)
+                    .collect { slice ->
+                        val cur = uiState.value.terminal
+                        if (cur.sessions == slice.sessions &&
+                            cur.activeSessionId == slice.activeSessionId &&
+                            cur.ctrlSticky == slice.ctrlSticky &&
+                            cur.altSticky == slice.altSticky &&
+                            cur.fontSizeSp == slice.fontSizeSp
+                        ) {
+                            return@collect
+                        }
+                        uiState.update { s ->
+                            s.copy(
+                                terminal = s.terminal.copy(
+                                    sessions = slice.sessions,
+                                    activeSessionId = slice.activeSessionId,
+                                    ctrlSticky = slice.ctrlSticky,
+                                    altSticky = slice.altSticky,
+                                    fontSizeSp = slice.fontSizeSp
+                                )
+                            )
+                        }
+                    }
             }
             launch(Dispatchers.IO) {
-                // Let the first Compose frame finish uncontended on low-end CPUs before background probes
-                delay(350)
-                sessionManager.prewarmShellProbe()
-                val x11 = TermuxX11Manager.getInstance()
-                x11.addHostListener(x11HostListener)
-                x11.ensurePreSetupReady()
-            }
-            launch {
-                delay(250)
-                refreshInstalledRuntimes()
+                // Defer shell/X11/catalog background startup until first-time setup completes
+                if (com.example.data.terminal.IdeFirstTimeSetupRunner.needsInitialSetup(appContext)) {
+                    return@launch
+                }
+                // Keep startup frames completely uncontended before background shell/X11/package setup
+                delay(700)
+                initializePostSetupServices()
             }
         }
     }
 
-    private var hasSyncedRepoOnce = false
+    @Volatile
+    private var hasLoadedCatalogIntoState = false
 
+    fun onFirstTimeSetupFinished() {
+        scope.launch(Dispatchers.IO) {
+            initializePostSetupServices()
+        }
+    }
+
+    private suspend fun initializePostSetupServices() {
+        sessionManager.prewarmShellProbe()
+        val x11 = TermuxX11Manager.getInstance()
+        x11.addHostListener(x11HostListener)
+        x11.ensurePreSetupReady()
+
+        // 1. Instantly hydrate Packages UI from previously saved internal storage (0 network)
+        val savedCatalog = TermuxRepoCatalogService.loadSavedInternalCatalog(appContext)
+        if (savedCatalog != null) {
+            applyCatalogResult(savedCatalog)
+        } else {
+            refreshInstalledRuntimes()
+        }
+
+        // 2. Search/sync package repositories ONCE per app start in background & save internally
+        syncOnceOnAppStartInternal()
+    }
+
+    private suspend fun syncOnceOnAppStartInternal() {
+        val synced = TermuxRepoCatalogService.syncOnceOnAppStart(appContext)
+        applyCatalogResult(synced)
+    }
+
+    private suspend fun applyCatalogResult(result: com.example.data.terminal.TermuxRepoSyncResult) {
+        val detected = TermuxRuntimeRegistry.detectInstalledIds(
+            appFilesDir = appContext.filesDir,
+            packages = result.packages,
+            installedDpkgNames = result.installedDpkgNames
+        )
+        hasLoadedCatalogIntoState = true
+        uiState.update { s ->
+            s.copy(
+                terminal = s.terminal.copy(
+                    repoPackages = result.packages,
+                    isLoadingRepoCatalog = false,
+                    repoSourceLabel = result.sourceLabel,
+                    repoErrorMessage = result.errorMessage,
+                    installedPackageIds = detected,
+                    installingPackageIds = s.terminal.installingPackageIds - detected
+                )
+            )
+        }
+    }
+
+    /**
+     * Never re-searches or re-downloads when opening the Packages panel;
+     * uses the internally saved data synced once on app start.
+     */
     fun ensureRepoCatalogLoaded() {
-        if (!hasSyncedRepoOnce && !uiState.value.terminal.isLoadingRepoCatalog) {
-            syncTermuxRepoCatalog(forceRefresh = false)
+        if (hasLoadedCatalogIntoState || uiState.value.terminal.isLoadingRepoCatalog) return
+        scope.launch(Dispatchers.IO) {
+            val saved = TermuxRepoCatalogService.loadSavedInternalCatalog(appContext)
+            if (saved != null) {
+                applyCatalogResult(saved)
+            }
         }
     }
 
@@ -148,29 +232,12 @@ class TerminalController(
                 )
             }
             val result = TermuxRepoCatalogService.loadCatalog(appContext, forceRefresh = forceRefresh)
-            hasSyncedRepoOnce = true
-            val detected = withContext(Dispatchers.IO) {
-                TermuxRuntimeRegistry.detectInstalledIds(
-                    appFilesDir = appContext.filesDir,
-                    packages = result.packages,
-                    installedDpkgNames = result.installedDpkgNames
-                )
-            }
-            uiState.update { s ->
-                s.copy(
-                    terminal = s.terminal.copy(
-                        repoPackages = result.packages,
-                        isLoadingRepoCatalog = false,
-                        repoSourceLabel = result.sourceLabel,
-                        repoErrorMessage = result.errorMessage,
-                        installedPackageIds = detected,
-                        installingPackageIds = s.terminal.installingPackageIds - detected
-                    )
-                )
+            withContext(Dispatchers.IO) {
+                applyCatalogResult(result)
             }
             if (forceRefresh) {
                 if (result.fromNetwork) {
-                    onToast("Synced ${result.totalRepoCount} Termux packages (${result.arch})")
+                    onToast("Synced ${result.totalRepoCount} Linux packages (${result.arch})")
                 } else if (result.errorMessage != null) {
                     onToast("Offline: using ${result.sourceLabel}")
                 }
@@ -179,15 +246,18 @@ class TerminalController(
     }
 
     fun refreshInstalledRuntimes() {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             val currentPackages = uiState.value.terminal.repoPackages
-            val detected = withContext(Dispatchers.IO) {
-                val dpkgInstalled = TermuxRepoCatalogService.readInstalledDpkgPackages()
-                TermuxRuntimeRegistry.detectInstalledIds(
-                    appFilesDir = appContext.filesDir,
-                    packages = currentPackages,
-                    installedDpkgNames = dpkgInstalled
-                )
+            val dpkgInstalled = TermuxRepoCatalogService.readInstalledDpkgPackages()
+            val detected = TermuxRuntimeRegistry.detectInstalledIds(
+                appFilesDir = appContext.filesDir,
+                packages = currentPackages,
+                installedDpkgNames = dpkgInstalled
+            )
+            val cur = uiState.value.terminal
+            val nextInstalling = cur.installingPackageIds - detected
+            if (cur.installedPackageIds == detected && cur.installingPackageIds == nextInstalling) {
+                return@launch
             }
             uiState.update { s ->
                 s.copy(
@@ -274,7 +344,7 @@ class TerminalController(
         scope.launch {
             val pkg = TermuxRuntimeRegistry.packageForLanguage(language)
             if (pkg == null) {
-                onToast("${language.displayName} is not directly runnable in Termux")
+                onToast("${language.displayName} is not directly runnable in Terminal")
                 return@launch
             }
 
@@ -359,7 +429,7 @@ class TerminalController(
         }
 
         sessionManager.runCommandInActiveSession(fullCmd, projectDir)
-        onToast("Running in Termux: ${pkg.pkgName}")
+        onToast("Running in Terminal: ${pkg.pkgName}")
 
         // Poll periodically in background to detect when the binary lands in $PREFIX/bin
         scope.launch {
@@ -381,7 +451,7 @@ class TerminalController(
             toggleBottomPanel(projectId, forceOpen = true, paneTab = 0)
         }
         sessionManager.runCommandInActiveSession(pkg.uninstallCommand, projectDir)
-        onToast("Uninstalling ${pkg.pkgName} in Termux")
+        onToast("Uninstalling ${pkg.pkgName} in Terminal")
         scope.launch {
             delay(3000)
             refreshInstalledRuntimes()
@@ -391,7 +461,7 @@ class TerminalController(
     fun installCustomPackageInTermux(rawPackageNames: String, projectId: String) {
         val cleaned = rawPackageNames.trim()
         if (!Regex("^[a-zA-Z0-9._+-]+(\\s+[a-zA-Z0-9._+-]+)*$").matches(cleaned)) {
-            onToast("Enter valid Termux package names (e.g. python nodejs clang)")
+            onToast("Enter valid package names (e.g. python nodejs clang)")
             return
         }
         val projectDir = fileRepo.getProjectDir(projectId)
@@ -400,8 +470,8 @@ class TerminalController(
         if (!isFullScreen) {
             toggleBottomPanel(projectId, forceOpen = true, paneTab = 0)
         }
-        sessionManager.runCommandInActiveSession("pkg install -y $cleaned || apt install -y $cleaned", projectDir)
-        onToast("Installing '$cleaned' in Termux")
+        sessionManager.runCommandInActiveSession("apt install -y $cleaned || pkg install -y $cleaned", projectDir)
+        onToast("Installing '$cleaned' in Terminal")
         scope.launch {
             repeat(6) {
                 delay(4000)
@@ -417,8 +487,8 @@ class TerminalController(
         if (!isFullScreen) {
             toggleBottomPanel(projectId, forceOpen = true, paneTab = 0)
         }
-        sessionManager.runCommandInActiveSession("pkg update -y || apt update", projectDir)
-        onToast("Updating Termux package repositories")
+        sessionManager.runCommandInActiveSession("apt update && apt upgrade -y", projectDir)
+        onToast("Updating Linux package repositories")
     }
 
     /**
@@ -431,7 +501,7 @@ class TerminalController(
         projectId: String
     ) {
         if (!uiState.value.settings.enableCloudFallbackRunner) {
-            onToast("Wandbox cloud runner is disabled by default. Enable it in Settings or install via Termux.")
+            onToast("Wandbox cloud runner is disabled by default. Enable it in Settings or install via Terminal.")
             return
         }
         scope.launch {

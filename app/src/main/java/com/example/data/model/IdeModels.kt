@@ -242,6 +242,7 @@ data class CompletionItem(
     val cursorOffsetFromEnd: Int = 0
 )
 
+@Immutable
 data class GitFileChange(
     val relativePath: String,
     val status: GitFileStatus,
@@ -250,6 +251,7 @@ data class GitFileChange(
     val newContent: String
 )
 
+@Immutable
 data class GitCommit(
     val hash: String,
     val message: String,
@@ -260,6 +262,7 @@ data class GitCommit(
     val parentHash: String = ""
 )
 
+@Immutable
 data class GitStashEntry(
     val id: String,
     val message: String,
@@ -268,6 +271,7 @@ data class GitStashEntry(
     val fileCount: Int
 )
 
+@Immutable
 data class LocalCommitFileDiff(
     val relativePath: String,
     val status: GitFileStatus,
@@ -275,6 +279,7 @@ data class LocalCommitFileDiff(
     val newContent: String
 )
 
+@Immutable
 data class LocalFileRevision(
     val id: String,
     val relativePath: String,
@@ -284,6 +289,7 @@ data class LocalFileRevision(
     val content: String
 )
 
+@Immutable
 data class GitHubAccount(
     val id: String,
     val label: String,
@@ -295,6 +301,7 @@ data class GitHubAccount(
     val addedAt: Long
 )
 
+@Immutable
 data class GitHubRepoItem(
     val id: Long,
     val name: String,
@@ -316,6 +323,7 @@ enum class GitHubMergeMethod(val apiValue: String, val label: String) {
     REBASE("rebase", "Rebase & Merge")
 }
 
+@Immutable
 data class GitHubPullRequest(
     val number: Int,
     val title: String,
@@ -330,6 +338,7 @@ data class GitHubPullRequest(
     val updatedAt: String
 )
 
+@Immutable
 data class GitHubRemoteCommit(
     val sha: String,
     val shortSha: String,
@@ -339,6 +348,7 @@ data class GitHubRemoteCommit(
     val htmlUrl: String
 )
 
+@Immutable
 data class GitHubPatchFile(
     val filename: String,
     val status: String,
@@ -347,6 +357,7 @@ data class GitHubPatchFile(
     val patch: String
 )
 
+@Immutable
 data class GitHubWorkflow(
     val id: Long,
     val name: String,
@@ -391,6 +402,7 @@ data class GitHubWorkflowJob(
     val steps: List<GitHubWorkflowStep> = emptyList()
 )
 
+@Immutable
 data class GitHubIssue(
     val number: Int,
     val title: String,
@@ -403,6 +415,7 @@ data class GitHubIssue(
     val htmlUrl: String
 )
 
+@Immutable
 data class GitHubRelease(
     val id: Long,
     val tagName: String,
@@ -415,6 +428,7 @@ data class GitHubRelease(
     val htmlUrl: String
 )
 
+@Immutable
 data class GitHubGist(
     val id: String,
     val description: String,
@@ -424,6 +438,7 @@ data class GitHubGist(
     val htmlUrl: String
 )
 
+@Immutable
 data class DiffLine(
     val type: DiffLineType,
     val oldLineNumber: Int?,
@@ -476,6 +491,7 @@ data class TermuxSessionMeta(
     val exitStatus: Int? = null
 )
 
+@Immutable
 data class CodeRunResult(
     val languageName: String,
     val runtimeLabel: String,
@@ -486,25 +502,26 @@ data class CodeRunResult(
     val executedLocally: Boolean
 )
 
+@Immutable
 sealed interface WorkspaceOverlay {
-    data object None : WorkspaceOverlay
-    data class Preview(val entryRelativePath: String) : WorkspaceOverlay
-    data class Terminal(val initialTab: Int = 0, val autoRunActiveFile: Boolean = false) : WorkspaceOverlay
-    data class DiffViewer(val change: GitFileChange) : WorkspaceOverlay
-    data class CommitDiff(val commit: GitCommit, val diffs: List<LocalCommitFileDiff>) : WorkspaceOverlay
-    data class PatchDiff(
+    @Immutable data object None : WorkspaceOverlay
+    @Immutable data class Preview(val entryRelativePath: String) : WorkspaceOverlay
+    @Immutable data class Terminal(val initialTab: Int = 0, val autoRunActiveFile: Boolean = false) : WorkspaceOverlay
+    @Immutable data class DiffViewer(val change: GitFileChange) : WorkspaceOverlay
+    @Immutable data class CommitDiff(val commit: GitCommit, val diffs: List<LocalCommitFileDiff>) : WorkspaceOverlay
+    @Immutable data class PatchDiff(
         val title: String,
         val subtitle: String,
         val files: List<GitHubPatchFile>,
         val returnToHub: Boolean = false
     ) : WorkspaceOverlay
-    data class WorkflowRunLogs(
+    @Immutable data class WorkflowRunLogs(
         val run: GitHubWorkflowRun,
         val returnToHub: Boolean = false
     ) : WorkspaceOverlay
-    data class RevisionDiff(val revision: LocalFileRevision, val currentContent: String) : WorkspaceOverlay
-    data object LocalHistory : WorkspaceOverlay
-    data object GitHubHub : WorkspaceOverlay
-    data object Settings : WorkspaceOverlay
-    data class X11Display(val displayNumber: Int = 0) : WorkspaceOverlay
+    @Immutable data class RevisionDiff(val revision: LocalFileRevision, val currentContent: String) : WorkspaceOverlay
+    @Immutable data object LocalHistory : WorkspaceOverlay
+    @Immutable data object GitHubHub : WorkspaceOverlay
+    @Immutable data object Settings : WorkspaceOverlay
+    @Immutable data class X11Display(val displayNumber: Int = 0) : WorkspaceOverlay
 }

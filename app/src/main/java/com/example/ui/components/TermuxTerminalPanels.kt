@@ -133,7 +133,7 @@ fun BottomTermuxPanel(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             PaneModeChip(
-                label = "Termux",
+                label = "Terminal",
                 selected = effectiveTab == 0,
                 tag = "split_tab_termux",
                 onClick = { onSelectPaneTab(0) }
@@ -167,7 +167,7 @@ fun BottomTermuxPanel(
                         onClick = onNewSession,
                         modifier = Modifier.size(30.dp).testTag("split_new_session_btn")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Termux Session", tint = palette.accent, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "New Terminal Session", tint = palette.accent, modifier = Modifier.size(16.dp))
                     }
                 }
             } else {
@@ -178,7 +178,7 @@ fun BottomTermuxPanel(
                 onClick = onRunActiveFile,
                 modifier = Modifier.size(34.dp).testTag("split_run_active_btn")
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Run Active File in Termux", tint = palette.runGreen, modifier = Modifier.size(19.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Run Active File in Terminal", tint = palette.runGreen, modifier = Modifier.size(19.dp))
             }
             IconButton(
                 onClick = onOpenExtensions,
@@ -305,7 +305,7 @@ fun FullScreenTermuxScreen(
             Spacer(Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Termux Terminal",
+                    text = "RonIDE Terminal",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -372,7 +372,7 @@ fun FullScreenTermuxScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PaneModeChip(
-                label = "Termux Shell",
+                label = "Linux Shell",
                 selected = effectiveTab == 0,
                 tag = "full_tab_termux",
                 onClick = { onSelectPaneTab(0) }

@@ -279,7 +279,7 @@ fun DrawerWorkspace(
                 )
                 RailButton(
                     icon = Icons.Rounded.Terminal,
-                    label = "Termux",
+                    label = "Terminal",
                     selected = false,
                     tag = "rail_termux",
                     onClick = onOpenTerminal

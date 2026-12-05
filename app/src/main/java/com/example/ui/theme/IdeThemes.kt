@@ -44,7 +44,12 @@ data class IdeThemeBundle(
 
 object IdeThemes {
 
-    fun get(id: EditorThemeId): IdeThemeBundle = when (id) {
+    private val cache: java.util.EnumMap<EditorThemeId, IdeThemeBundle> =
+        java.util.EnumMap(EditorThemeId::class.java)
+
+    fun get(id: EditorThemeId): IdeThemeBundle = cache.getOrPut(id) { buildBundle(id) }
+
+    private fun buildBundle(id: EditorThemeId): IdeThemeBundle = when (id) {
         EditorThemeId.SPCK_DARK -> IdeThemeBundle(
             id = id,
             syntax = SyntaxPalette(

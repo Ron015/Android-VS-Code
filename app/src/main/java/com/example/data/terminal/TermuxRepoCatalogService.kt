@@ -9,12 +9,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 
 enum class TermuxCatalogTab(val label: String) {
@@ -43,18 +48,22 @@ data class TermuxRepoSyncResult(
 )
 
 /**
- * Fetches, caches, and parses all three official Termux APT repositories in parallel:
+ * Fetches, saves internally, and serves all three official APT repositories in parallel:
  * 1. `termux-main` (Core packages)
- * 2. `x11-repo` (`termux-x11` GUI & desktop packages)
- * 3. `tur-repo` (Termux User Repository — `tur.kcubeterm.com`)
+ * 2. `x11-repo` (GUI & desktop packages)
+ * 3. `tur-repo` (User repository)
  *
- * Mirrors all three indexes into `$PREFIX/var/lib/apt/lists/` so shell `pkg` / `apt`
- * immediately shares them, reads `$PREFIX/var/lib/dpkg/status` for installed state,
- * and classifies every package into Languages, Extensions, or Libs.
+ * Syncs once per app start in the background and saves the parsed catalog internally in
+ * `filesDir/package_catalog/` so reopening the Packages panel never re-searches or re-downloads.
  */
 object TermuxRepoCatalogService {
 
-    private const val CACHE_MAX_AGE_MS = 12L * 60L * 60L * 1000L // 12 hours
+    private const val SNAPSHOT_VERSION = 2
+    private const val INTERNAL_CATALOG_DIR = "package_catalog"
+
+    @Volatile
+    private var inMemoryCatalog: TermuxRepoSyncResult? = null
+    private val hasSyncedThisAppStart = AtomicBoolean(false)
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -77,8 +86,8 @@ object TermuxRepoCatalogService {
             cachePrefix = "termux_packages_main",
             aptListFileName = "termux-main_Packages",
             mirrorTemplates = listOf(
-                "packages-cf.termux.dev" to "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-{arch}/Packages.gz",
                 "packages.termux.dev" to "https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-{arch}/Packages.gz",
+                "packages-cf.termux.dev" to "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-{arch}/Packages.gz",
                 "mirror.fcix.net" to "https://mirror.fcix.net/termux/termux-main/dists/stable/main/binary-{arch}/Packages.gz",
                 "grimler.se" to "https://grimler.se/termux/termux-main/dists/stable/main/binary-{arch}/Packages.gz"
             )
@@ -88,8 +97,8 @@ object TermuxRepoCatalogService {
             cachePrefix = "termux_packages_x11",
             aptListFileName = "termux-x11_Packages",
             mirrorTemplates = listOf(
-                "packages-cf.termux.dev" to "https://packages-cf.termux.dev/apt/termux-x11/dists/x11/main/binary-{arch}/Packages.gz",
                 "packages.termux.dev" to "https://packages.termux.dev/apt/termux-x11/dists/x11/main/binary-{arch}/Packages.gz",
+                "packages-cf.termux.dev" to "https://packages-cf.termux.dev/apt/termux-x11/dists/x11/main/binary-{arch}/Packages.gz",
                 "mirror.fcix.net" to "https://mirror.fcix.net/termux/termux-x11/dists/x11/main/binary-{arch}/Packages.gz",
                 "grimler.se" to "https://grimler.se/termux/termux-x11/dists/x11/main/binary-{arch}/Packages.gz"
             )
@@ -221,102 +230,293 @@ object TermuxRepoCatalogService {
         val error: String?
     )
 
-    suspend fun loadCatalog(context: Context, forceRefresh: Boolean = false): TermuxRepoSyncResult =
+    private fun internalCatalogDir(context: Context): File =
+        File(context.filesDir, INTERNAL_CATALOG_DIR).apply { mkdirs() }
+
+    private fun snapshotFile(context: Context, arch: String): File =
+        File(internalCatalogDir(context), "catalog_snapshot_$arch.bin")
+
+    /**
+     * Immediately returns the in-memory or internally saved package catalog without
+     * any network requests or raw Packages parsing.
+     */
+    suspend fun loadSavedInternalCatalog(context: Context): TermuxRepoSyncResult? =
         withContext(Dispatchers.IO) {
             val arch = detectTermuxArch()
             val installedDpkg = readInstalledDpkgPackages()
-            val aptListsDir = File(TermuxConstants.TERMUX_PREFIX_DIR, "var/lib/apt/lists")
-
-            val fetches = coroutineScope {
-                REPO_ENDPOINTS.map { ep ->
-                    async { fetchSingleRepo(context, ep, arch, aptListsDir, forceRefresh) }
-                }.map { it.await() }
+            inMemoryCatalog?.let { cached ->
+                return@withContext cached.copy(installedDpkgNames = installedDpkg)
             }
+            val saved = readInternalSnapshot(snapshotFile(context, arch), arch, installedDpkg)
+            if (saved != null) {
+                inMemoryCatalog = saved
+            }
+            saved
+        }
 
-            val mainPkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.MAIN }?.packages.orEmpty()
-            val x11Pkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.X11 }?.packages.orEmpty()
-            val turPkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.TUR }?.packages.orEmpty()
-            val allRaw = mainPkgs + x11Pkgs + turPkgs
-            val anyNetwork = fetches.any { it.fromNetwork }
-            val errors = fetches.mapNotNull { it.error }
+    /**
+     * Runs once per app launch in the background: fetches the latest package catalog from
+     * official mirrors, saves it internally into app storage (`filesDir/package_catalog`),
+     * and caches it in memory for the remainder of the app session.
+     */
+    suspend fun syncOnceOnAppStart(context: Context): TermuxRepoSyncResult =
+        withContext(Dispatchers.IO) {
+            if (!hasSyncedThisAppStart.compareAndSet(false, true)) {
+                return@withContext loadSavedInternalCatalog(context) ?: loadCatalog(context, forceRefresh = false)
+            }
+            val synced = fetchAndPersistCatalog(context, forceNetwork = true)
+            if (synced.packages.size > TermuxRuntimeRegistry.catalog.size) {
+                inMemoryCatalog = synced
+                return@withContext synced
+            }
+            // Offline at app launch — keep serving previously saved internal snapshot if present
+            val saved = loadSavedInternalCatalog(context)
+            if (saved != null) {
+                return@withContext saved
+            }
+            inMemoryCatalog = synced
+            synced
+        }
 
-            if (allRaw.isNotEmpty()) {
-                val merged = mergeWithCuratedCatalog(allRaw, installedDpkg)
-                val syncedRepos = buildList {
-                    if (mainPkgs.isNotEmpty()) add("main")
-                    if (x11Pkgs.isNotEmpty()) add("x11")
-                    if (turPkgs.isNotEmpty()) add("tur")
-                }.joinToString(" + ")
-                val sourceLabel = "$syncedRepos ($arch)"
-                return@withContext TermuxRepoSyncResult(
-                    packages = merged,
+    suspend fun loadCatalog(context: Context, forceRefresh: Boolean = false): TermuxRepoSyncResult =
+        withContext(Dispatchers.IO) {
+            if (!forceRefresh) {
+                val existing = loadSavedInternalCatalog(context)
+                if (existing != null && existing.packages.isNotEmpty()) {
+                    return@withContext existing
+                }
+            }
+            val synced = fetchAndPersistCatalog(context, forceNetwork = forceRefresh)
+            inMemoryCatalog = synced
+            synced
+        }
+
+    private suspend fun fetchAndPersistCatalog(
+        context: Context,
+        forceNetwork: Boolean
+    ): TermuxRepoSyncResult = coroutineScope {
+        val arch = detectTermuxArch()
+        val installedDpkg = readInstalledDpkgPackages()
+        val aptListsDir = File(TermuxConstants.TERMUX_PREFIX_DIR, "var/lib/apt/lists")
+        val catalogDir = internalCatalogDir(context)
+
+        val fetches = REPO_ENDPOINTS.map { ep ->
+            async { fetchSingleRepo(catalogDir, ep, arch, aptListsDir, forceNetwork) }
+        }.map { it.await() }
+
+        val mainPkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.MAIN }?.packages.orEmpty()
+        val x11Pkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.X11 }?.packages.orEmpty()
+        val turPkgs = fetches.firstOrNull { it.repo == TermuxAptRepo.TUR }?.packages.orEmpty()
+        val allRaw = mainPkgs + x11Pkgs + turPkgs
+        val anyNetwork = fetches.any { it.fromNetwork }
+        val errors = fetches.mapNotNull { it.error }
+
+        if (allRaw.isNotEmpty()) {
+            val merged = mergeWithCuratedCatalog(allRaw, installedDpkg)
+            val syncedRepos = buildList {
+                if (mainPkgs.isNotEmpty()) add("main")
+                if (x11Pkgs.isNotEmpty()) add("x11")
+                if (turPkgs.isNotEmpty()) add("tur")
+            }.joinToString(" + ")
+            val sourceLabel = "$syncedRepos ($arch)"
+            val result = TermuxRepoSyncResult(
+                packages = merged,
+                installedDpkgNames = installedDpkg,
+                arch = arch,
+                sourceLabel = sourceLabel,
+                totalRepoCount = allRaw.size,
+                mainCount = mainPkgs.size,
+                x11Count = x11Pkgs.size,
+                turCount = turPkgs.size,
+                fromNetwork = anyNetwork,
+                errorMessage = if (mainPkgs.isEmpty() && errors.isNotEmpty()) errors.first() else null
+            )
+            writeInternalSnapshot(snapshotFile(context, arch), result)
+            return@coroutineScope result
+        }
+
+        // Fall back to previously saved internal snapshot if mirrors were unreachable
+        readInternalSnapshot(snapshotFile(context, arch), arch, installedDpkg)?.let { saved ->
+            return@coroutineScope saved
+        }
+
+        TermuxRepoSyncResult(
+            packages = TermuxRuntimeRegistry.catalog,
+            installedDpkgNames = installedDpkg,
+            arch = arch,
+            sourceLabel = "Built-in catalog (offline)",
+            totalRepoCount = TermuxRuntimeRegistry.catalog.size,
+            mainCount = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.MAIN },
+            x11Count = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.X11 },
+            turCount = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.TUR },
+            fromNetwork = false,
+            errorMessage = errors.firstOrNull() ?: "Unable to reach APT package mirrors"
+        )
+    }
+
+    private fun writeInternalSnapshot(targetFile: File, result: TermuxRepoSyncResult) {
+        runCatching {
+            val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+            DataOutputStream(BufferedOutputStream(FileOutputStream(tmpFile), 32 * 1024)).use { out ->
+                out.writeInt(SNAPSHOT_VERSION)
+                out.writeUTF(result.arch)
+                out.writeUTF(result.sourceLabel)
+                out.writeInt(result.totalRepoCount)
+                out.writeInt(result.mainCount)
+                out.writeInt(result.x11Count)
+                out.writeInt(result.turCount)
+                out.writeInt(result.packages.size)
+                for (pkg in result.packages) {
+                    out.writeUTF(pkg.id)
+                    out.writeUTF(pkg.displayName)
+                    out.writeUTF(pkg.pkgName)
+                    out.writeUTF(pkg.description)
+                    out.writeInt(pkg.category.ordinal)
+                    out.writeInt(pkg.tab.ordinal)
+                    out.writeInt(pkg.repo.ordinal)
+                    out.writeUTF(pkg.version)
+                    out.writeLong(pkg.installedSizeKb)
+                    out.writeUTF(pkg.section)
+                    out.writeUTF(pkg.homepage)
+                    out.writeBoolean(pkg.isFeatured)
+                    out.writeInt(pkg.language?.ordinal ?: -1)
+                    out.writeInt(pkg.binaries.size)
+                    for (bin in pkg.binaries) {
+                        out.writeUTF(bin)
+                    }
+                    out.writeUTF(pkg.installCommand)
+                    out.writeUTF(pkg.uninstallCommand)
+                }
+            }
+            if (targetFile.exists()) targetFile.delete()
+            tmpFile.renameTo(targetFile)
+        }
+    }
+
+    private fun readInternalSnapshot(
+        file: File,
+        expectedArch: String,
+        installedDpkg: Set<String>
+    ): TermuxRepoSyncResult? {
+        if (!file.exists() || file.length() < 64L) return null
+        return runCatching {
+            val categories = TermuxPkgCategory.entries
+            val tabs = TermuxCatalogTab.entries
+            val repos = TermuxAptRepo.entries
+            val languages = com.example.data.model.CodeLanguage.entries
+
+            DataInputStream(BufferedInputStream(FileInputStream(file), 32 * 1024)).use { inp ->
+                val version = inp.readInt()
+                if (version != SNAPSHOT_VERSION) return null
+                val arch = inp.readUTF()
+                if (arch != expectedArch) return null
+                val sourceLabel = inp.readUTF()
+                val totalRepoCount = inp.readInt()
+                val mainCount = inp.readInt()
+                val x11Count = inp.readInt()
+                val turCount = inp.readInt()
+                val pkgCount = inp.readInt()
+                if (pkgCount <= 0 || pkgCount > 100_000) return null
+
+                val packages = ArrayList<TermuxExtensionPkg>(pkgCount)
+                repeat(pkgCount) {
+                    val id = inp.readUTF()
+                    val displayName = inp.readUTF()
+                    val pkgName = inp.readUTF()
+                    val description = inp.readUTF()
+                    val category = categories.getOrElse(inp.readInt()) { TermuxPkgCategory.DEV_TOOLS }
+                    val tab = tabs.getOrElse(inp.readInt()) { TermuxCatalogTab.EXTENSIONS }
+                    val repo = repos.getOrElse(inp.readInt()) { TermuxAptRepo.MAIN }
+                    val pkgVersion = inp.readUTF()
+                    val installedSizeKb = inp.readLong()
+                    val section = inp.readUTF()
+                    val homepage = inp.readUTF()
+                    val isFeatured = inp.readBoolean()
+                    val langOrdinal = inp.readInt()
+                    val language = if (langOrdinal in languages.indices) languages[langOrdinal] else null
+                    val binCount = inp.readInt().coerceIn(0, 32)
+                    val binaries = ArrayList<String>(binCount)
+                    repeat(binCount) { binaries.add(inp.readUTF()) }
+                    val installCommand = inp.readUTF()
+                    val uninstallCommand = inp.readUTF()
+                    packages.add(
+                        TermuxExtensionPkg(
+                            id = id,
+                            displayName = displayName,
+                            pkgName = pkgName,
+                            description = description,
+                            category = category,
+                            tab = tab,
+                            repo = repo,
+                            version = pkgVersion,
+                            installedSizeKb = installedSizeKb,
+                            section = section,
+                            homepage = homepage,
+                            isFeatured = isFeatured,
+                            language = language,
+                            binaries = binaries,
+                            installCommand = installCommand,
+                            uninstallCommand = uninstallCommand
+                        )
+                    )
+                }
+
+                TermuxRepoSyncResult(
+                    packages = packages,
                     installedDpkgNames = installedDpkg,
                     arch = arch,
                     sourceLabel = sourceLabel,
-                    totalRepoCount = allRaw.size,
-                    mainCount = mainPkgs.size,
-                    x11Count = x11Pkgs.size,
-                    turCount = turPkgs.size,
-                    fromNetwork = anyNetwork,
-                    errorMessage = if (mainPkgs.isEmpty() && errors.isNotEmpty()) errors.first() else null
+                    totalRepoCount = totalRepoCount,
+                    mainCount = mainCount,
+                    x11Count = x11Count,
+                    turCount = turCount,
+                    fromNetwork = false,
+                    errorMessage = null
                 )
             }
-
-            TermuxRepoSyncResult(
-                packages = TermuxRuntimeRegistry.catalog,
-                installedDpkgNames = installedDpkg,
-                arch = arch,
-                sourceLabel = "Built-in catalog (offline)",
-                totalRepoCount = TermuxRuntimeRegistry.catalog.size,
-                mainCount = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.MAIN },
-                x11Count = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.X11 },
-                turCount = TermuxRuntimeRegistry.catalog.count { it.repo == TermuxAptRepo.TUR },
-                fromNetwork = false,
-                errorMessage = errors.firstOrNull() ?: "Unable to reach Termux APT mirrors"
-            )
-        }
+        }.getOrNull()
+    }
 
     private fun fetchSingleRepo(
-        context: Context,
+        catalogDir: File,
         ep: RepoEndpoint,
         arch: String,
         aptListsDir: File,
-        forceRefresh: Boolean
+        forceNetwork: Boolean
     ): SingleRepoFetch {
-        val cacheFile = File(context.cacheDir, "${ep.cachePrefix}_$arch.txt")
+        val internalFile = File(catalogDir, "${ep.cachePrefix}_$arch.txt")
         val localAptFile = File(aptListsDir, ep.aptListFileName)
 
-        // 1. Fast path: fresh local cache or on-device apt index
-        if (!forceRefresh) {
+        // 1. Local internal index fast path when network refresh is not forced
+        if (!forceNetwork) {
             val bestLocal = when {
+                internalFile.exists() && internalFile.length() > 10_000L -> internalFile
                 localAptFile.exists() && localAptFile.length() > 10_000L -> localAptFile
-                cacheFile.exists() && cacheFile.length() > 10_000L &&
-                    (System.currentTimeMillis() - cacheFile.lastModified()) < CACHE_MAX_AGE_MS -> cacheFile
                 else -> null
             }
             if (bestLocal != null) {
                 val parsed = parsePackagesFile(bestLocal, ep.repo)
                 if (parsed.isNotEmpty()) {
-                    return SingleRepoFetch(ep.repo, parsed, fromNetwork = false, mirrorLabel = "cached", error = null)
+                    return SingleRepoFetch(ep.repo, parsed, fromNetwork = false, mirrorLabel = "saved", error = null)
                 }
             }
         }
 
-        // 2. Live download from official repo mirrors
+        // 2. Live download from official repo mirrors (saved internally in filesDir/package_catalog)
         var lastError: String? = null
         for ((mirrorName, template) in ep.mirrorTemplates) {
             val url = template.replace("{arch}", arch)
             val downloaded = runCatching {
                 val request = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "RonIDE-TermuxPkgCatalog/2.0")
+                    .header("User-Agent", "RonIDE-PkgCatalog/2.0")
                     .build()
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code} from $mirrorName")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty body from $mirrorName")
-                    val tmpFile = File(context.cacheDir, "${ep.cachePrefix}_${arch}.tmp")
+                    val tmpFile = File(catalogDir, "${ep.cachePrefix}_${arch}.tmp")
                     GZIPInputStream(body.byteStream()).use { gis ->
                         FileOutputStream(tmpFile).use { fos ->
                             gis.copyTo(fos, 32 * 1024)
@@ -326,19 +526,20 @@ object TermuxRepoCatalogService {
                         tmpFile.delete()
                         throw IllegalStateException("Incomplete index from $mirrorName")
                     }
-                    tmpFile.renameTo(cacheFile)
+                    if (internalFile.exists()) internalFile.delete()
+                    tmpFile.renameTo(internalFile)
                     // Mirror to $PREFIX/var/lib/apt/lists so shell `pkg` shares it immediately
                     if (TermuxConstants.TERMUX_PREFIX_DIR.isDirectory) {
                         runCatching {
                             aptListsDir.mkdirs()
-                            cacheFile.copyTo(localAptFile, overwrite = true)
+                            internalFile.copyTo(localAptFile, overwrite = true)
                         }
                     }
                     mirrorName
                 }
             }
             if (downloaded.isSuccess) {
-                val parsed = parsePackagesFile(cacheFile, ep.repo)
+                val parsed = parsePackagesFile(internalFile, ep.repo)
                 if (parsed.isNotEmpty()) {
                     return SingleRepoFetch(ep.repo, parsed, fromNetwork = true, mirrorLabel = downloaded.getOrNull(), error = null)
                 }
@@ -347,9 +548,9 @@ object TermuxRepoCatalogService {
             }
         }
 
-        // 3. Stale cache fallback
-        if (cacheFile.exists() && cacheFile.length() > 1_024L) {
-            val parsed = parsePackagesFile(cacheFile, ep.repo)
+        // 3. Previously saved internal file fallback
+        if (internalFile.exists() && internalFile.length() > 1_024L) {
+            val parsed = parsePackagesFile(internalFile, ep.repo)
             if (parsed.isNotEmpty()) {
                 return SingleRepoFetch(ep.repo, parsed, fromNetwork = false, mirrorLabel = "offline", error = lastError)
             }
@@ -390,7 +591,7 @@ object TermuxRepoCatalogService {
                             installedSizeKb = sizeKb,
                             section = section,
                             homepage = homepage,
-                            description = description.ifBlank { "Termux ${repo.label} APT package ($n)" }
+                            description = description.ifBlank { "${repo.label} APT package ($n)" }
                         )
                     )
                 }

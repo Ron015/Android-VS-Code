@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
@@ -17,6 +18,7 @@ import com.example.data.model.ConsoleLevel
 import com.example.data.model.DiagnosticIssue
 import com.example.data.model.DrawerTab
 import com.example.data.model.EditorSettings
+import com.example.data.model.EditorThemeId
 import com.example.data.model.FileNode
 import com.example.data.model.GitCommit
 import com.example.data.model.GitFileChange
@@ -28,6 +30,7 @@ import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.GitRepoState
 import com.example.data.model.LocalFileRevision
 import com.example.data.model.OpenTab
+import com.example.data.model.OpenTabHeader
 import com.example.data.model.ProjectInfo
 import com.example.data.model.ProjectTemplate
 import com.example.data.model.SearchMatch
@@ -41,14 +44,18 @@ import com.example.data.terminal.TermuxExtensionPkg
 import com.example.data.terminal.TermuxRuntimeRegistry
 import com.example.editor.AutoBlockCompleter
 import com.example.editor.EmmetAndCompletion
+import com.example.ui.components.DrawerWorkspaceSnapshot
 import com.example.util.DevicePerformanceProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +64,37 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+@Immutable
+data class ToolbarUiSlice(
+    val projectName: String = "RonIDE",
+    val branchName: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val isBottomTerminalOpen: Boolean = false,
+    val showX11Pill: Boolean = false,
+    val activeX11DisplayNumber: Int = 0,
+    val x11WindowCount: Int = 0
+)
+
+@Immutable
+data class TabsBarSlice(
+    val tabs: List<OpenTabHeader> = emptyList(),
+    val activeTabPath: String? = null
+)
+
+@Immutable
+data class EditorPaneSlice(
+    val activeTab: OpenTab? = null,
+    val settings: EditorSettings = EditorSettings(),
+    val completions: List<CompletionItem> = emptyList(),
+    val diagnostics: List<DiagnosticIssue> = emptyList(),
+    val showFindReplace: Boolean = false,
+    val findQuery: String = "",
+    val replaceQuery: String = "",
+    val findCaseSensitive: Boolean = false
+)
+
+@Immutable
 data class IdeUiState(
     val projects: List<ProjectInfo> = emptyList(),
     val activeProject: ProjectInfo? = null,
@@ -103,6 +141,75 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(IdeUiState())
     val uiState: StateFlow<IdeUiState> = _uiState.asStateFlow()
 
+    // Isolated UI slices so each Compose subtree only recomposes when its own data changes
+    val themeFlow: Flow<EditorThemeId> = _uiState.map { it.settings.theme }.distinctUntilChanged()
+    val tabletSplitModeFlow: Flow<Boolean> = _uiState.map { it.settings.tabletSplitMode }.distinctUntilChanged()
+    val statusMessageFlow: Flow<String?> = _uiState.map { it.statusMessage }.distinctUntilChanged()
+    val overlayFlow: Flow<WorkspaceOverlay> = _uiState.map { it.overlay }.distinctUntilChanged()
+    val isBusyFlow: Flow<Boolean> = _uiState.map { it.isBusy }.distinctUntilChanged()
+    val showCommandPaletteFlow: Flow<Boolean> = _uiState.map { it.showCommandPalette }.distinctUntilChanged()
+    val missingRuntimePromptFlow: Flow<MissingRuntimePrompt?> = _uiState.map { it.terminal.missingRuntimePrompt }.distinctUntilChanged()
+    val bottomTerminalOpenFlow: Flow<Boolean> = _uiState.map { it.terminal.isBottomPanelOpen }.distinctUntilChanged()
+
+    val toolbarSliceFlow: Flow<ToolbarUiSlice> = _uiState.map { s ->
+        val active = s.activeTab
+        ToolbarUiSlice(
+            projectName = s.activeProject?.name ?: "RonIDE",
+            branchName = if (s.gitState.isInitialized) s.gitState.currentBranch else null,
+            canUndo = active?.undoStack?.isNotEmpty() == true,
+            canRedo = active?.redoStack?.isNotEmpty() == true,
+            isBottomTerminalOpen = s.terminal.isBottomPanelOpen,
+            showX11Pill = s.terminal.shouldShowX11Indicator,
+            activeX11DisplayNumber = s.terminal.activeX11DisplayNumber,
+            x11WindowCount = s.terminal.x11Displays.sumOf { it.mappedWindows }
+        )
+    }.distinctUntilChanged()
+
+    val tabsSliceFlow: Flow<TabsBarSlice> = _uiState.map { s ->
+        TabsBarSlice(
+            tabs = s.openTabs.map { it.toHeader() },
+            activeTabPath = s.activeTabPath
+        )
+    }.distinctUntilChanged()
+
+    val editorSliceFlow: Flow<EditorPaneSlice> = _uiState.map { s ->
+        EditorPaneSlice(
+            activeTab = s.activeTab,
+            settings = s.settings,
+            completions = s.completions,
+            diagnostics = s.diagnostics,
+            showFindReplace = s.showFindReplace,
+            findQuery = s.findQuery,
+            replaceQuery = s.replaceQuery,
+            findCaseSensitive = s.findCaseSensitive
+        )
+    }.distinctUntilChanged()
+
+    val drawerSnapshotFlow: Flow<DrawerWorkspaceSnapshot> = _uiState.map { s ->
+        DrawerWorkspaceSnapshot(
+            drawerTab = s.drawerTab,
+            activeProject = s.activeProject,
+            projects = s.projects,
+            fileTree = s.fileTree,
+            expandedFolders = s.expandedFolders,
+            activeTabPath = s.activeTabPath,
+            gitState = s.gitState,
+            gitHubHub = s.gitHubHub,
+            activeGitHubAccount = s.gitHubHub.activeAccount,
+            localRevisionCount = s.localRevisions.size,
+            allSnippets = s.allSnippets,
+            terminal = s.terminal,
+            globalSearchQuery = s.globalSearchQuery,
+            globalReplaceQuery = s.globalReplaceQuery,
+            globalSearchCaseSensitive = s.globalSearchCaseSensitive,
+            globalSearchRegex = s.globalSearchRegex,
+            globalSearchResults = s.globalSearchResults
+        )
+    }.distinctUntilChanged()
+
+    fun currentExportZipFileName(): String =
+        "${_uiState.value.activeProject?.name?.replace(" ", "_") ?: "project"}.zip"
+
     private val terminalController = TerminalController(
         appContext = application,
         fileRepo = fileRepository,
@@ -126,26 +233,30 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             launch {
-                settingsRepository.settingsFlow.collect { settings ->
-                    _uiState.update { it.copy(settings = settings) }
+                settingsRepository.preferencesSnapshotFlow.collect { snap ->
+                    val cur = _uiState.value
+                    if (cur.settings == snap.settings &&
+                        cur.customSnippets == snap.customSnippets &&
+                        cur.gitHubHub.accounts == snap.gitHubAccounts &&
+                        cur.gitHubHub.activeAccountId == snap.activeGitHubAccountId
+                    ) {
+                        return@collect
+                    }
+                    _uiState.update { s ->
+                        s.copy(
+                            settings = snap.settings,
+                            customSnippets = snap.customSnippets,
+                            gitHubHub = s.gitHubHub.copy(
+                                accounts = snap.gitHubAccounts,
+                                activeAccountId = snap.activeGitHubAccountId
+                            )
+                        )
+                    }
                 }
             }
-            launch {
-                settingsRepository.customSnippetsFlow.collect { snippets ->
-                    _uiState.update { it.copy(customSnippets = snippets) }
-                }
+            launch(Dispatchers.IO) {
+                bootstrapWorkspace()
             }
-            launch {
-                settingsRepository.gitHubAccountsFlow.collect { accounts ->
-                    _uiState.update { s -> s.copy(gitHubHub = s.gitHubHub.copy(accounts = accounts)) }
-                }
-            }
-            launch {
-                settingsRepository.activeGitHubAccountIdFlow.collect { id ->
-                    _uiState.update { s -> s.copy(gitHubHub = s.gitHubHub.copy(activeAccountId = id)) }
-                }
-            }
-            bootstrapWorkspace()
         }
     }
 
@@ -160,7 +271,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         return acc?.displayName?.ifBlank { acc.username } ?: _uiState.value.settings.gitAuthorName
     }
 
-    private suspend fun bootstrapWorkspace() {
+    private suspend fun bootstrapWorkspace() = withContext(Dispatchers.IO) {
         val defaultProject = fileRepository.ensureDefaultProject()
         val lastId = settingsRepository.lastProjectIdFlow.first()
         val projects = fileRepository.listProjects()
@@ -168,12 +279,15 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         openProjectInternal(chosen)
     }
 
+    fun onFirstTimeSetupFinished() {
+        terminalController.onFirstTimeSetupFinished()
+    }
+
     fun selectDrawerTab(tab: DrawerTab) {
         _uiState.update { it.copy(drawerTab = tab) }
         if (tab == DrawerTab.GIT) refreshGit()
         if (tab == DrawerTab.EXTENSIONS) {
             terminalController.ensureRepoCatalogLoaded()
-            terminalController.refreshInstalledRuntimes()
         }
     }
 
@@ -192,7 +306,7 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun openProjectInternal(project: ProjectInfo) {
+    private suspend fun openProjectInternal(project: ProjectInfo) = withContext(Dispatchers.IO) {
         settingsRepository.saveLastProjectId(project.id)
         val projects = fileRepository.listProjects()
         val gitState = gitEngine.loadRepoState(project.id)
@@ -204,6 +318,18 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             ?: allFiles.firstOrNull()
 
         val revisions = localHistoryStore.listRevisions(project.id)
+        val initialTab = if (entryFile != null) {
+            val content = fileRepository.readFile(project.id, entryFile)
+            val fileName = entryFile.substringAfterLast('/')
+            OpenTab(
+                relativePath = entryFile,
+                name = fileName,
+                language = CodeLanguage.fromFileName(fileName),
+                content = TextFieldValue(content, TextRange(0)),
+                savedContent = content
+            )
+        } else null
+
         _uiState.update {
             it.copy(
                 projects = projects,
@@ -211,8 +337,9 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
                 fileTree = tree,
                 gitState = gitState,
                 localRevisions = revisions,
-                openTabs = emptyList(),
-                activeTabPath = null,
+                openTabs = if (initialTab != null) listOf(initialTab) else emptyList(),
+                activeTabPath = initialTab?.relativePath,
+                completions = emptyList(),
                 globalSearchResults = emptyList(),
                 overlay = WorkspaceOverlay.None,
                 gitHubHub = it.gitHubHub.copy(
@@ -231,8 +358,8 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        if (entryFile != null) {
-            openFile(entryFile)
+        if (initialTab != null) {
+            scheduleDiagnostics(initialTab.content.text, initialTab.language)
         }
     }
 
@@ -553,19 +680,24 @@ class IdeViewModel(application: Application) : AndroidViewModel(application) {
     fun formatActiveFile() {
         val projectId = _uiState.value.activeProject?.id
         val active = _uiState.value.activeTab ?: return
-        if (projectId != null) {
-            viewModelScope.launch {
-                val revs = localHistoryStore.recordSnapshot(projectId, active.relativePath, active.content.text, "Pre-Format")
-                _uiState.update { it.copy(localRevisions = revs) }
+        val tabSize = _uiState.value.settings.tabSize
+        viewModelScope.launch {
+            val formatted = withContext(Dispatchers.Default) {
+                EmmetAndCompletion.formatCode(
+                    code = active.content.text,
+                    language = active.language,
+                    tabSize = tabSize
+                )
             }
+            if (projectId != null) {
+                launch(Dispatchers.IO) {
+                    val revs = localHistoryStore.recordSnapshot(projectId, active.relativePath, active.content.text, "Pre-Format")
+                    _uiState.update { it.copy(localRevisions = revs) }
+                }
+            }
+            replaceActiveTabValue(TextFieldValue(formatted, TextRange(formatted.length.coerceAtMost(active.content.selection.start))))
+            showToast("Formatted ${active.name}")
         }
-        val formatted = EmmetAndCompletion.formatCode(
-            code = active.content.text,
-            language = active.language,
-            tabSize = _uiState.value.settings.tabSize
-        )
-        replaceActiveTabValue(TextFieldValue(formatted, TextRange(formatted.length.coerceAtMost(active.content.selection.start))))
-        showToast("Formatted ${active.name}")
     }
 
     fun changeActiveLanguage(language: CodeLanguage) {

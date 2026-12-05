@@ -62,6 +62,243 @@ final class TermuxInstaller {
 
     private static final String LOG_TAG = "TermuxInstaller";
 
+    public interface BootstrapProgressListener {
+        void onProgress(int percent, String detail);
+    }
+
+    /**
+     * Headless synchronous bootstrap installer designed to run on a background I/O thread
+     * without showing legacy Android dialogs. Returns null on success or an error message.
+     */
+    public static String setupBootstrapSync(final Context context, final BootstrapProgressListener listener) {
+        final BootstrapProgressListener cb = listener != null ? listener : (p, d) -> {};
+        try {
+            Error filesDirectoryAccessibleError = TermuxFileUtils.isTermuxFilesDirectoryAccessible(context, true, true);
+            if (!PackageUtils.isCurrentUserThePrimaryUser(context)) {
+                return "IDE environment requires the primary device user profile.";
+            }
+            if (filesDirectoryAccessibleError != null) {
+                return Error.getMinimalErrorString(filesDirectoryAccessibleError);
+            }
+
+            // Ensure home directory always exists
+            TermuxConstants.TERMUX_HOME_DIR.mkdirs();
+
+            // Check if already extracted
+            if (FileUtils.directoryFileExists(TERMUX_PREFIX_DIR_PATH, true)) {
+                File binDir = TermuxConstants.TERMUX_BIN_PREFIX_DIR;
+                boolean hasBinaries = new File(binDir, "bash").exists()
+                    || new File(binDir, "sh").exists()
+                    || new File(binDir, "apt").exists();
+                if (hasBinaries) {
+                    if (!new File(TERMUX_PREFIX_DIR, ".ronide_bootstrap_v1").exists()) {
+                        cb.onProgress(65, "Configuring environment paths...");
+                        relocatePrefixScripts(TERMUX_PREFIX_DIR);
+                    } else {
+                        cb.onProgress(85, "Verifying package repositories and certificates...");
+                        ensureOfficialAptConfig(TERMUX_PREFIX_DIR);
+                    }
+                    cb.onProgress(100, "Linux environment ready");
+                    return null;
+                }
+            }
+
+            cb.onProgress(4, "Preparing installation directory...");
+            Error error = FileUtils.deleteFile("prefix staging directory", TERMUX_STAGING_PREFIX_DIR_PATH, true);
+            if (error != null) return Error.getMinimalErrorString(error);
+
+            error = FileUtils.deleteFile("prefix directory", TERMUX_PREFIX_DIR_PATH, true);
+            if (error != null) return Error.getMinimalErrorString(error);
+
+            error = TermuxFileUtils.isTermuxPrefixStagingDirectoryAccessible(true, true);
+            if (error != null) return Error.getMinimalErrorString(error);
+
+            error = TermuxFileUtils.isTermuxPrefixDirectoryAccessible(true, true);
+            if (error != null) return Error.getMinimalErrorString(error);
+
+            cb.onProgress(8, "Loading Linux environment archive...");
+            final byte[] buffer = new byte[16384];
+            final List<Pair<String, String>> symlinks = new ArrayList<>(128);
+            final byte[] zipBytes = loadZipBytes();
+            final long totalBytes = Math.max(1L, zipBytes.length);
+
+            final long[] bytesRead = new long[]{0L};
+            final int[] lastPercent = new int[]{8};
+            final long[] lastEmitMs = new long[]{0L};
+
+            ByteArrayInputStream countingStream = new ByteArrayInputStream(zipBytes) {
+                @Override
+                public synchronized int read() {
+                    int b = super.read();
+                    if (b != -1) bytesRead[0]++;
+                    return b;
+                }
+
+                @Override
+                public synchronized int read(byte[] b, int off, int len) {
+                    int n = super.read(b, off, len);
+                    if (n > 0) bytesRead[0] += n;
+                    return n;
+                }
+            };
+
+            cb.onProgress(10, "Extracting Linux binaries and libraries...");
+            try (ZipInputStream zipInput = new ZipInputStream(countingStream)) {
+                ZipEntry zipEntry;
+                while ((zipEntry = zipInput.getNextEntry()) != null) {
+                    if (zipEntry.getName().equals("SYMLINKS.txt")) {
+                        BufferedReader symlinksReader = new BufferedReader(new InputStreamReader(zipInput));
+                        String line;
+                        while ((line = symlinksReader.readLine()) != null) {
+                            String[] parts = line.split("←");
+                            if (parts.length != 2)
+                                throw new RuntimeException("Malformed symlink line: " + line);
+                            String oldPath = parts[0];
+                            if (oldPath.startsWith("/data/data/com.termux/files")) {
+                                oldPath = TermuxConstants.TERMUX_FILES_DIR_PATH + oldPath.substring("/data/data/com.termux/files".length());
+                            }
+                            String newPath = TERMUX_STAGING_PREFIX_DIR_PATH + "/" + parts[1];
+                            symlinks.add(Pair.create(oldPath, newPath));
+
+                            error = ensureDirectoryExists(new File(newPath).getParentFile());
+                            if (error != null) return Error.getMinimalErrorString(error);
+                        }
+                    } else {
+                        String zipEntryName = zipEntry.getName();
+                        File targetFile = new File(TERMUX_STAGING_PREFIX_DIR_PATH, zipEntryName);
+                        boolean isDirectory = zipEntry.isDirectory();
+
+                        error = ensureDirectoryExists(isDirectory ? targetFile : targetFile.getParentFile());
+                        if (error != null) return Error.getMinimalErrorString(error);
+
+                        if (!isDirectory) {
+                            try (FileOutputStream outStream = new FileOutputStream(targetFile)) {
+                                int readBytes;
+                                while ((readBytes = zipInput.read(buffer)) != -1) {
+                                    outStream.write(buffer, 0, readBytes);
+                                }
+                            }
+                            if (zipEntryName.startsWith("bin/") || zipEntryName.startsWith("libexec") ||
+                                zipEntryName.startsWith("lib/apt/apt-helper") || zipEntryName.startsWith("lib/apt/methods") ||
+                                zipEntryName.equals("etc/termux/bootstrap/termux-bootstrap-second-stage.sh")) {
+                                //noinspection OctalInteger
+                                Os.chmod(targetFile.getAbsolutePath(), 0700);
+                            }
+                        }
+
+                        int pct = 10 + (int) ((bytesRead[0] * 68L) / totalBytes);
+                        if (pct > 78) pct = 78;
+                        long now = System.currentTimeMillis();
+                        if (pct > lastPercent[0] && (now - lastEmitMs[0] >= 55L || pct == 78)) {
+                            lastPercent[0] = pct;
+                            lastEmitMs[0] = now;
+                            cb.onProgress(pct, "Extracting " + zipEntryName);
+                        }
+                    }
+                }
+            }
+
+            if (symlinks.isEmpty()) {
+                return "Bootstrap archive did not contain symlink definitions.";
+            }
+
+            cb.onProgress(80, "Linking system tools...");
+            for (Pair<String, String> symlink : symlinks) {
+                Os.symlink(symlink.first, symlink.second);
+            }
+
+            cb.onProgress(86, "Configuring repositories, TLS certificates, and shell...");
+            relocatePrefixScripts(TERMUX_STAGING_PREFIX_DIR);
+
+            cb.onProgress(92, "Finalizing environment directory...");
+            if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
+                return "Failed to finalize environment directory.";
+            }
+
+            String secondStageFile = TERMUX_PREFIX_DIR_PATH + "/etc/termux/bootstrap/termux-bootstrap-second-stage.sh";
+            if (FileUtils.fileExists(secondStageFile, false) &&
+                FileUtils.fileExists(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash", true)) {
+                cb.onProgress(96, "Running initial environment setup...");
+                try {
+                    ExecutionCommand executionCommand = new ExecutionCommand(-1,
+                        secondStageFile, null, null, null, true, false);
+                    executionCommand.commandLabel = "Bootstrap Second Stage";
+                    executionCommand.backgroundCustomLogLevel = Logger.LOG_LEVEL_NORMAL;
+                    TermuxTask.execute(context, executionCommand, null, new TermuxShellEnvironmentClient(), true);
+                } catch (Exception secondStageEx) {
+                    Logger.logWarn(LOG_TAG, "Second stage skipped: " + secondStageEx.getMessage());
+                }
+            }
+
+            cb.onProgress(100, "Linux environment installed");
+            return null;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Headless bootstrap failed", e);
+            return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+    }
+
+    /**
+     * Synchronous storage symlink setup (`~/storage/{shared,downloads,dcim,pictures,music,movies}`)
+     * designed for background execution during first-time setup. Returns null on success or error text.
+     */
+    @SuppressWarnings("deprecation")
+    public static String setupStorageSymlinksSync(final Context context) {
+        try {
+            TermuxConstants.TERMUX_HOME_DIR.mkdirs();
+            File storageDir = TermuxConstants.TERMUX_STORAGE_HOME_DIR;
+
+            Error error = FileUtils.clearDirectory("~/storage", storageDir.getAbsolutePath());
+            if (error != null) {
+                return Error.getMinimalErrorString(error);
+            }
+
+            File sharedDir = Environment.getExternalStorageDirectory();
+            if (sharedDir != null) {
+                Os.symlink(sharedDir.getAbsolutePath(), new File(storageDir, "shared").getAbsolutePath());
+            }
+
+            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (downloadsDir != null) {
+                Os.symlink(downloadsDir.getAbsolutePath(), new File(storageDir, "downloads").getAbsolutePath());
+            }
+
+            File dcimDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM);
+            if (dcimDir != null) {
+                Os.symlink(dcimDir.getAbsolutePath(), new File(storageDir, "dcim").getAbsolutePath());
+            }
+
+            File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+            if (picturesDir != null) {
+                Os.symlink(picturesDir.getAbsolutePath(), new File(storageDir, "pictures").getAbsolutePath());
+            }
+
+            File musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
+            if (musicDir != null) {
+                Os.symlink(musicDir.getAbsolutePath(), new File(storageDir, "music").getAbsolutePath());
+            }
+
+            File moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+            if (moviesDir != null) {
+                Os.symlink(moviesDir.getAbsolutePath(), new File(storageDir, "movies").getAbsolutePath());
+            }
+
+            final File[] dirs = context.getExternalFilesDirs(null);
+            if (dirs != null && dirs.length > 1) {
+                for (int i = 1; i < dirs.length; i++) {
+                    File dir = dirs[i];
+                    if (dir == null) continue;
+                    Os.symlink(dir.getAbsolutePath(), new File(storageDir, "external-" + i).getAbsolutePath());
+                }
+            }
+
+            return null;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Setup Storage Sync Error", e);
+            return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+    }
+
     /** Performs bootstrap setup if necessary. */
     @SuppressWarnings("deprecation")
     static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
@@ -419,11 +656,15 @@ final class TermuxInstaller {
             Logger.logWarn(LOG_TAG, "Failed creating dpkg instdir symlink: " + e.getMessage());
         }
 
-        // Write complete official APT configuration pointing all Dir:: and DPkg:: paths to $PREFIX
+        // Ensure CA certificate bundle exists for verified HTTPS/TLS (APT, curl, git, Python, Node)
+        ensureCaCertBundle(prefixDir);
+
+        // Write complete official APT configuration pointing all Dir::, DPkg::, and TLS CA paths to $PREFIX
         try {
             File aptConfDir = new File(prefixDir, "etc/apt/apt.conf.d");
             aptConfDir.mkdirs();
             File ronConf = new File(aptConfDir, "99-ronide.conf");
+            String certPath = newPrefixPath + "/etc/tls/cert.pem";
             StringBuilder conf = new StringBuilder();
             conf.append("Dir \"").append(newPrefixPath).append("/\";\n");
             conf.append("Dir::State \"").append(newPrefixPath).append("/var/lib/apt\";\n");
@@ -446,6 +687,9 @@ final class TermuxInstaller {
             conf.append("Dir::Bin::planners:: \"").append(newPrefixPath).append("/lib/apt/planners\";\n");
             conf.append("Dir::Bin::dpkg \"").append(newPrefixPath).append("/bin/dpkg\";\n");
             conf.append("Dir::Bin::gpg \"").append(newPrefixPath).append("/bin/gpgv\";\n");
+            conf.append("Acquire::https::CaInfo \"").append(certPath).append("\";\n");
+            conf.append("Acquire::https::Verify-Peer \"true\";\n");
+            conf.append("Acquire::https::Verify-Host \"true\";\n");
             if (!"/data/data/com.termux/files".equals(newFilesPath)) {
                 conf.append("DPkg::Options {\n");
                 conf.append("  \"--admindir=").append(newPrefixPath).append("/var/lib/dpkg\";\n");
@@ -462,65 +706,212 @@ final class TermuxInstaller {
             Logger.logWarn(LOG_TAG, "Failed writing 99-ronide.conf: " + e.getMessage());
         }
 
-        // Pre-install official x11-repo and tur-repo APT sources
+        // Pin official packages.termux.dev mirror so pkg does not randomly pick broken third-party mirrors
         try {
-            File sourcesD = new File(prefixDir, "etc/apt/sources.list.d");
-            sourcesD.mkdirs();
-            File x11List = new File(sourcesD, "x11.list");
-            if (!x11List.exists()) {
-                try (FileOutputStream fos = new FileOutputStream(x11List)) {
-                    fos.write("deb https://packages-cf.termux.dev/apt/termux-x11 x11 main\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
+            File mirrorsDir = new File(prefixDir, "etc/termux/mirrors");
+            mirrorsDir.mkdirs();
+            File officialMirror = new File(mirrorsDir, "ronide-official");
+            String mirrorBody =
+                "WEIGHT=1\n" +
+                "MAIN=\"https://packages.termux.dev/apt/termux-main\"\n" +
+                "ROOT=\"https://packages.termux.dev/apt/termux-root\"\n" +
+                "X11=\"https://packages.termux.dev/apt/termux-x11\"\n";
+            try (FileOutputStream fos = new FileOutputStream(officialMirror)) {
+                fos.write(mirrorBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
-            File turList = new File(sourcesD, "tur.list");
-            String turLine = "deb [trusted=yes] https://tur.kcubeterm.com tur-packages tur tur-on-device tur-nightly\n";
-            boolean needsTurWrite = !turList.exists();
-            if (!needsTurWrite && turList.length() < 4096) {
-                byte[] existingBytes = new byte[(int) turList.length()];
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(turList)) {
-                    int n = fis.read(existingBytes);
-                    String existing = n > 0 ? new String(existingBytes, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
-                    if (!existing.contains("[trusted=yes]")) {
-                        needsTurWrite = true;
-                    }
+            File chosenMirrors = new File(prefixDir, "etc/termux/chosen_mirrors");
+            boolean shouldPointChosen = false;
+            try {
+                String target = Os.readlink(chosenMirrors.getAbsolutePath());
+                if (target == null || target.endsWith("/default") || target.contains("chinese_mainland") || target.contains("mirrors.pku.edu.cn")) {
+                    shouldPointChosen = true;
                 }
+            } catch (Exception missingOrRegular) {
+                shouldPointChosen = true;
             }
-            if (needsTurWrite) {
-                try (FileOutputStream fos = new FileOutputStream(turList)) {
-                    fos.write(turLine.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (shouldPointChosen) {
+                try {
+                    chosenMirrors.delete();
+                    Os.symlink(officialMirror.getAbsolutePath(), chosenMirrors.getAbsolutePath());
+                } catch (Exception ignored) {
                 }
             }
         } catch (Exception e) {
-            Logger.logWarn(LOG_TAG, "Failed writing pre-installed repo lists: " + e.getMessage());
+            Logger.logWarn(LOG_TAG, "Failed configuring official mirror: " + e.getMessage());
         }
 
-        // Pure environment variables only — zero shell functions, zero command overrides, zero prompt overrides
+        // Configure official main and x11 APT repository sources (do not add TUR as default)
+        try {
+            File etcApt = new File(prefixDir, "etc/apt");
+            etcApt.mkdirs();
+            File sourcesList = new File(etcApt, "sources.list");
+            String officialMainLine = "deb https://packages.termux.dev/apt/termux-main stable main\n";
+            String existingMain = readSmallTextFile(sourcesList);
+            if (existingMain == null || existingMain.trim().isEmpty()
+                    || existingMain.contains("mirrors.pku.edu.cn")
+                    || existingMain.contains("packages-cf.termux.dev")) {
+                try (FileOutputStream fos = new FileOutputStream(sourcesList)) {
+                    fos.write(officialMainLine.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+
+            File sourcesD = new File(etcApt, "sources.list.d");
+            sourcesD.mkdirs();
+            File x11List = new File(sourcesD, "x11.list");
+            String officialX11Line = "deb https://packages.termux.dev/apt/termux-x11 x11 main\n";
+            String existingX11 = readSmallTextFile(x11List);
+            if (existingX11 == null || existingX11.trim().isEmpty()
+                    || existingX11.contains("mirrors.pku.edu.cn")
+                    || existingX11.contains("packages-cf.termux.dev")) {
+                try (FileOutputStream fos = new FileOutputStream(x11List)) {
+                    fos.write(officialX11Line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+
+            // Remove any previously auto-generated tur.list so official termux-main stays primary
+            File turList = new File(sourcesD, "tur.list");
+            String existingTur = readSmallTextFile(turList);
+            if (existingTur != null && existingTur.contains("[trusted=yes]") && existingTur.contains("tur.kcubeterm.com")) {
+                turList.delete();
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed writing official repo lists: " + e.getMessage());
+        }
+
+        // Environment variables + clean RonIDE$ prompt — zero command overrides or wrappers
         try {
             File profileD = new File(prefixDir, "etc/profile.d");
             profileD.mkdirs();
             File envScript = new File(profileD, "ronide-env.sh");
+            String certPath = newPrefixPath + "/etc/tls/cert.pem";
             String scriptContent =
                 "export PREFIX=\"" + newPrefixPath + "\"\n" +
                 "export SHELL=\"" + newPrefixPath + "/bin/bash\"\n" +
                 "export TERMINFO=\"" + newPrefixPath + "/share/terminfo\"\n" +
                 "export TERMINFO_DIRS=\"" + newPrefixPath + "/share/terminfo\"\n" +
                 "export LD_LIBRARY_PATH=\"" + newPrefixPath + "/lib\"\n" +
-                "export SSL_CERT_FILE=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
+                "export SSL_CERT_FILE=\"" + certPath + "\"\n" +
                 "export SSL_CERT_DIR=\"" + newPrefixPath + "/etc/tls/certs\"\n" +
-                "export CURL_CA_BUNDLE=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
-                "export GIT_SSL_CAINFO=\"" + newPrefixPath + "/etc/tls/cert.pem\"\n" +
+                "export CURL_CA_BUNDLE=\"" + certPath + "\"\n" +
+                "export GIT_SSL_CAINFO=\"" + certPath + "\"\n" +
+                "export REQUESTS_CA_BUNDLE=\"" + certPath + "\"\n" +
+                "export NODE_EXTRA_CA_CERTS=\"" + certPath + "\"\n" +
                 "export INPUTRC=\"" + newPrefixPath + "/etc/inputrc\"\n" +
                 "export APT_CONFIG=\"" + newPrefixPath + "/etc/apt/apt.conf.d/99-ronide.conf\"\n" +
                 "export DPKG_ADMINDIR=\"" + newPrefixPath + "/var/lib/dpkg\"\n" +
                 "export DISPLAY=\"${DISPLAY:-127.0.0.1:0}\"\n" +
                 "export GDK_BACKEND=\"x11\"\n" +
                 "export QT_QPA_PLATFORM=\"xcb\"\n" +
-                "export SDL_VIDEODRIVER=\"x11\"\n";
+                "export SDL_VIDEODRIVER=\"x11\"\n" +
+                "export PS1='RonIDE$ '\n";
             try (FileOutputStream fos = new FileOutputStream(envScript)) {
                 fos.write(scriptContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
+
+            // Ensure interactive bash sessions also display RonIDE$ prompt
+            File bashrc = new File(prefixDir, "etc/bash.bashrc");
+            String existingBashrc = readSmallTextFile(bashrc);
+            if (existingBashrc == null || !existingBashrc.contains("# ronide-ps1")) {
+                String addition = "\n# ronide-ps1\nPS1='RonIDE$ '\n";
+                try (FileOutputStream fos = new FileOutputStream(bashrc, true)) {
+                    fos.write(addition.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
         } catch (Exception e) {
             Logger.logWarn(LOG_TAG, "Failed writing ronide-env.sh: " + e.getMessage());
+        }
+    }
+
+    private static String readSmallTextFile(File file) {
+        if (file == null || !file.exists() || file.length() > 65536) return null;
+        try {
+            byte[] buf = new byte[(int) file.length()];
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+                int off = 0;
+                while (off < buf.length) {
+                    int n = fis.read(buf, off, buf.length - off);
+                    if (n <= 0) break;
+                    off += n;
+                }
+            }
+            return new String(buf, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Ensures `$PREFIX/etc/tls/cert.pem` exists and contains valid root CA certificates.
+     * Uses the bundled bootstrap ca-certificates bundle when present, or exports Android's
+     * system trusted root CAs in PEM format if the file is missing/empty.
+     */
+    private static void ensureCaCertBundle(File prefixDir) {
+        try {
+            File tlsDir = new File(prefixDir, "etc/tls");
+            tlsDir.mkdirs();
+            new File(tlsDir, "certs").mkdirs();
+            File certFile = new File(tlsDir, "cert.pem");
+
+            if (!certFile.exists() || certFile.length() < 1024) {
+                File sslCert = new File(prefixDir, "etc/ssl/certs/ca-certificates.crt");
+                if (sslCert.exists() && sslCert.length() >= 1024) {
+                    byte[] data = new byte[(int) sslCert.length()];
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(sslCert)) {
+                        int off = 0;
+                        while (off < data.length) {
+                            int n = fis.read(data, off, data.length - off);
+                            if (n <= 0) break;
+                            off += n;
+                        }
+                    }
+                    try (FileOutputStream fos = new FileOutputStream(certFile)) {
+                        fos.write(data);
+                    }
+                } else {
+                    javax.net.ssl.TrustManagerFactory tmf = javax.net.ssl.TrustManagerFactory.getInstance(
+                        javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()
+                    );
+                    tmf.init((java.security.KeyStore) null);
+                    StringBuilder pem = new StringBuilder();
+                    for (javax.net.ssl.TrustManager tm : tmf.getTrustManagers()) {
+                        if (tm instanceof javax.net.ssl.X509TrustManager) {
+                            java.security.cert.X509Certificate[] issuers =
+                                ((javax.net.ssl.X509TrustManager) tm).getAcceptedIssuers();
+                            if (issuers != null) {
+                                for (java.security.cert.X509Certificate cert : issuers) {
+                                    pem.append("-----BEGIN CERTIFICATE-----\n");
+                                    pem.append(android.util.Base64.encodeToString(
+                                        cert.getEncoded(), android.util.Base64.DEFAULT
+                                    ));
+                                    if (pem.charAt(pem.length() - 1) != '\n') {
+                                        pem.append('\n');
+                                    }
+                                    pem.append("-----END CERTIFICATE-----\n");
+                                }
+                            }
+                        }
+                    }
+                    if (pem.length() > 1024) {
+                        try (FileOutputStream fos = new FileOutputStream(certFile)) {
+                            fos.write(pem.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                    }
+                }
+            }
+
+            if (certFile.exists() && certFile.length() >= 1024) {
+                File sslCertsDir = new File(prefixDir, "etc/ssl/certs");
+                sslCertsDir.mkdirs();
+                File sslCrt = new File(sslCertsDir, "ca-certificates.crt");
+                if (!sslCrt.exists()) {
+                    try {
+                        Os.symlink(certFile.getAbsolutePath(), sslCrt.getAbsolutePath());
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Failed ensuring CA cert bundle: " + e.getMessage());
         }
     }
 

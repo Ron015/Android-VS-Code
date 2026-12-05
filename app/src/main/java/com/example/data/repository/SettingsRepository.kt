@@ -14,12 +14,22 @@ import com.example.data.model.EditorFontChoice
 import com.example.data.model.EditorSettings
 import com.example.data.model.EditorThemeId
 import com.example.data.model.GitHubAccount
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.spckDataStore: DataStore<Preferences> by preferencesDataStore(name = "spck_studio_prefs")
+
+data class PreferencesSnapshot(
+    val settings: EditorSettings,
+    val customSnippets: List<CodeSnippet>,
+    val gitHubAccounts: List<GitHubAccount>,
+    val activeGitHubAccountId: String?
+)
 
 class SettingsRepository(private val context: Context) {
 
@@ -48,36 +58,32 @@ class SettingsRepository(private val context: Context) {
         val ACTIVE_GITHUB_ACCOUNT_ID = stringPreferencesKey("active_github_account_id")
     }
 
-    val settingsFlow: Flow<EditorSettings> = context.spckDataStore.data.map { prefs ->
-        EditorSettings(
-            theme = prefs[Keys.THEME]?.let { runCatching { EditorThemeId.valueOf(it) }.getOrNull() }
-                ?: EditorThemeId.SPCK_DARK,
-            fontChoice = prefs[Keys.FONT_CHOICE]?.let { runCatching { EditorFontChoice.valueOf(it) }.getOrNull() }
-                ?: EditorFontChoice.JETBRAINS_MONO,
-            fontSizeSp = prefs[Keys.FONT_SIZE] ?: 14,
-            tabSize = prefs[Keys.TAB_SIZE] ?: 2,
-            showLineNumbers = prefs[Keys.LINE_NUMBERS] ?: true,
-            wordWrap = prefs[Keys.WORD_WRAP] ?: false,
-            autoIndent = prefs[Keys.AUTO_INDENT] ?: true,
-            autoCloseBrackets = prefs[Keys.AUTO_CLOSE] ?: true,
-            highlightActiveLine = prefs[Keys.HIGHLIGHT_LINE] ?: true,
-            showExtraKeyboard = prefs[Keys.EXTRA_KEYBOARD] ?: true,
-            showAutocomplete = prefs[Keys.AUTOCOMPLETE] ?: true,
-            autoSaveOnPreview = prefs[Keys.AUTO_SAVE_PREVIEW] ?: true,
-            tabletSplitMode = prefs[Keys.TABLET_SPLIT] ?: false,
-            gitAuthorName = prefs[Keys.GIT_NAME] ?: "Developer",
-            gitAuthorEmail = prefs[Keys.GIT_EMAIL] ?: "dev@spckstudio.local",
-            gitToken = prefs[Keys.GIT_TOKEN] ?: "",
-            enableCloudFallbackRunner = prefs[Keys.ENABLE_CLOUD_FALLBACK] ?: false,
-            customRunnerUrl = prefs[Keys.CUSTOM_RUNNER_URL] ?: ""
-        )
-    }
+    private fun parseSettings(prefs: Preferences): EditorSettings = EditorSettings(
+        theme = prefs[Keys.THEME]?.let { runCatching { EditorThemeId.valueOf(it) }.getOrNull() }
+            ?: EditorThemeId.SPCK_DARK,
+        fontChoice = prefs[Keys.FONT_CHOICE]?.let { runCatching { EditorFontChoice.valueOf(it) }.getOrNull() }
+            ?: EditorFontChoice.JETBRAINS_MONO,
+        fontSizeSp = prefs[Keys.FONT_SIZE] ?: 14,
+        tabSize = prefs[Keys.TAB_SIZE] ?: 2,
+        showLineNumbers = prefs[Keys.LINE_NUMBERS] ?: true,
+        wordWrap = prefs[Keys.WORD_WRAP] ?: false,
+        autoIndent = prefs[Keys.AUTO_INDENT] ?: true,
+        autoCloseBrackets = prefs[Keys.AUTO_CLOSE] ?: true,
+        highlightActiveLine = prefs[Keys.HIGHLIGHT_LINE] ?: true,
+        showExtraKeyboard = prefs[Keys.EXTRA_KEYBOARD] ?: true,
+        showAutocomplete = prefs[Keys.AUTOCOMPLETE] ?: true,
+        autoSaveOnPreview = prefs[Keys.AUTO_SAVE_PREVIEW] ?: true,
+        tabletSplitMode = prefs[Keys.TABLET_SPLIT] ?: false,
+        gitAuthorName = prefs[Keys.GIT_NAME] ?: "Developer",
+        gitAuthorEmail = prefs[Keys.GIT_EMAIL] ?: "dev@spckstudio.local",
+        gitToken = prefs[Keys.GIT_TOKEN] ?: "",
+        enableCloudFallbackRunner = prefs[Keys.ENABLE_CLOUD_FALLBACK] ?: false,
+        customRunnerUrl = prefs[Keys.CUSTOM_RUNNER_URL] ?: ""
+    )
 
-    val lastProjectIdFlow: Flow<String?> = context.spckDataStore.data.map { it[Keys.LAST_PROJECT_ID] }
-
-    val customSnippetsFlow: Flow<List<CodeSnippet>> = context.spckDataStore.data.map { prefs ->
-        val raw = prefs[Keys.CUSTOM_SNIPPETS] ?: return@map emptyList()
-        runCatching {
+    private fun parseCustomSnippets(raw: String?): List<CodeSnippet> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -100,9 +106,9 @@ class SettingsRepository(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    val gitHubAccountsFlow: Flow<List<GitHubAccount>> = context.spckDataStore.data.map { prefs ->
-        val raw = prefs[Keys.GITHUB_ACCOUNTS] ?: return@map emptyList()
-        runCatching {
+    private fun parseGitHubAccounts(raw: String?): List<GitHubAccount> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -124,9 +130,42 @@ class SettingsRepository(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    val activeGitHubAccountIdFlow: Flow<String?> = context.spckDataStore.data.map {
-        it[Keys.ACTIVE_GITHUB_ACCOUNT_ID]
-    }
+    val preferencesSnapshotFlow: Flow<PreferencesSnapshot> = context.spckDataStore.data
+        .map { prefs ->
+            PreferencesSnapshot(
+                settings = parseSettings(prefs),
+                customSnippets = parseCustomSnippets(prefs[Keys.CUSTOM_SNIPPETS]),
+                gitHubAccounts = parseGitHubAccounts(prefs[Keys.GITHUB_ACCOUNTS]),
+                activeGitHubAccountId = prefs[Keys.ACTIVE_GITHUB_ACCOUNT_ID]
+            )
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val settingsFlow: Flow<EditorSettings> = context.spckDataStore.data
+        .map { parseSettings(it) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val lastProjectIdFlow: Flow<String?> = context.spckDataStore.data
+        .map { it[Keys.LAST_PROJECT_ID] }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val customSnippetsFlow: Flow<List<CodeSnippet>> = context.spckDataStore.data
+        .map { parseCustomSnippets(it[Keys.CUSTOM_SNIPPETS]) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val gitHubAccountsFlow: Flow<List<GitHubAccount>> = context.spckDataStore.data
+        .map { parseGitHubAccounts(it[Keys.GITHUB_ACCOUNTS]) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val activeGitHubAccountIdFlow: Flow<String?> = context.spckDataStore.data
+        .map { it[Keys.ACTIVE_GITHUB_ACCOUNT_ID] }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     suspend fun updateSettings(transform: (EditorSettings) -> EditorSettings) {
         context.spckDataStore.edit { prefs ->

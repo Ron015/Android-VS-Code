@@ -63,6 +63,19 @@ object RonTermuxBridge {
         }
     }
 
+    fun setupBootstrapSync(
+        context: Context,
+        onProgress: (percent: Int, detail: String) -> Unit
+    ): String? {
+        return TermuxInstaller.setupBootstrapSync(context) { percent, detail ->
+            onProgress(percent, detail)
+        }
+    }
+
+    fun setupStorageSymlinksSync(context: Context): String? {
+        return TermuxInstaller.setupStorageSymlinksSync(context)
+    }
+
     fun ensureOfficialAptConfig(prefixDir: File) {
         TermuxInstaller.ensureOfficialAptConfig(prefixDir)
     }

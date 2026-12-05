@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.ComponentCallbacks2
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,8 +16,12 @@ class MainActivity : ComponentActivity() {
         DevicePerformanceProfile.init(applicationContext)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Eliminate full-screen window background overdraw behind Compose's opaque UI surface
+        // Eliminate full-screen window background overdraw and disable any window blur/compositor effects
         window.setBackgroundDrawable(null)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setBackgroundBlurRadius(0)
+        }
         setContent {
             SpckIdeApp()
         }

@@ -365,7 +365,7 @@ fun TermuxX11DisplayScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Terminal,
-                    contentDescription = "Open Termux Terminal",
+                    contentDescription = "Open Terminal",
                     tint = palette.accent,
                     modifier = Modifier.size(20.dp)
                 )
@@ -559,7 +559,7 @@ fun TermuxX11DisplayScreen(
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Text(
-                                    text = "Termux:X11 Display :$effectiveDisplayNum Ready",
+                                    text = "X11 Display :$effectiveDisplayNum Ready",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -580,7 +580,7 @@ fun TermuxX11DisplayScreen(
 
                         Text(
                             text = "Pre-configured X11 server listening on 127.0.0.1:${6000 + effectiveDisplayNum}. " +
-                                "Run any GUI app in Termux (x11-repo / tur-repo) and its windows render here automatically.",
+                                "Run any GUI app in the Terminal (x11-repo / tur-repo) and its windows render here automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFCBD5E1)
                         )
@@ -620,7 +620,7 @@ fun TermuxX11DisplayScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Open Termux", fontWeight = FontWeight.Bold)
+                                Text("Open Terminal", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = onOpenExtensions,

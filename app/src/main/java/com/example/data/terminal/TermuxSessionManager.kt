@@ -104,7 +104,7 @@ class TermuxSessionManager(
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
             if (text.isNullOrEmpty()) return
             val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("Termux", text))
+            cm?.setPrimaryClip(ClipData.newPlainText("RonIDE Terminal", text))
             onToast("Copied to clipboard")
         }
 
@@ -286,6 +286,9 @@ class TermuxSessionManager(
         envMap["SSL_CERT_DIR"] = File(prefixDir, "etc/tls/certs").absolutePath
         envMap["CURL_CA_BUNDLE"] = certFile
         envMap["GIT_SSL_CAINFO"] = certFile
+        envMap["REQUESTS_CA_BUNDLE"] = certFile
+        envMap["NODE_EXTRA_CA_CERTS"] = certFile
+        envMap["PS1"] = "RonIDE$ "
         envMap["INPUTRC"] = File(prefixDir, "etc/inputrc").absolutePath
         envMap["MANPATH"] = File(prefixDir, "share/man").absolutePath
         envMap["PKG_CONFIG_PATH"] = "${File(prefixDir, "lib/pkgconfig").absolutePath}:${File(prefixDir, "share/pkgconfig").absolutePath}"
@@ -367,16 +370,17 @@ class TermuxSessionManager(
     }
 
     /**
-     * Runs `apt update && apt upgrade -y` once on the very first terminal open,
-     * persisted across launches via SharedPreferences so subsequent opens remain instant.
+     * Runs `apt update && apt upgrade -y && apt install -y tur-repo && apt update` once on first
+     * terminal open, keeping official `termux-main` as the main repository while installing `tur-repo`
+     * cleanly as a secondary repository via APT.
      */
     fun runFirstOpenAptUpgradeIfNeeded(workingDir: File) {
         if (!firstOpenUpgradeChecked.compareAndSet(false, true)) return
         val prefs = appContext.getSharedPreferences("ronide_terminal_prefs", Context.MODE_PRIVATE)
-        val key = "first_open_apt_upgrade_done_v1"
+        val key = "first_open_apt_upgrade_done_v3"
         if (prefs.getBoolean(key, false)) return
         prefs.edit().putBoolean(key, true).apply()
-        runCommandInActiveSession("apt update && apt upgrade -y", workingDir)
+        runCommandInActiveSession("apt update && apt upgrade -y && apt install -y tur-repo && apt update", workingDir)
     }
 
     fun sendCtrlC() {

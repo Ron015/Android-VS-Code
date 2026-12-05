@@ -21,7 +21,7 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
-    manifestPlaceholders["TERMUX_APP_NAME"] = "Termux"
+    manifestPlaceholders["TERMUX_APP_NAME"] = "RonIDE Terminal"
     manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
     manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"
     manifestPlaceholders["TERMUX_FLOAT_APP_NAME"] = "Termux:Float"
@@ -82,6 +82,11 @@ android {
       keepDebugSymbols.add("**/*.so")
     }
   }
+}
+
+composeCompiler {
+  includeSourceInformation = false
+  includeTraceMarkers = false
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
