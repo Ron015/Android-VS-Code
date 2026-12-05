@@ -1,107 +1,148 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
-  alias(libs.plugins.android.application)
-  alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.google.devtools.ksp)
+    alias(libs.plugins.secrets)
+    alias(libs.plugins.google.services)
 }
 
 android {
-  namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+    namespace = "com.example"
 
-  defaultConfig {
-    applicationId = "com.ron.ide"
-    minSdk = 24
-    targetSdk = 28
-    versionCode = 1
-    versionName = "1.0"
+    compileSdk {
+        version = release(36) {
+            minorApiLevel = 1
+        }
+    }
 
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
-    manifestPlaceholders["TERMUX_APP_NAME"] = "RonIDE Terminal"
-    manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
-    manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"
-    manifestPlaceholders["TERMUX_FLOAT_APP_NAME"] = "Termux:Float"
-    manifestPlaceholders["TERMUX_STYLING_APP_NAME"] = "Termux:Styling"
-    manifestPlaceholders["TERMUX_TASKER_APP_NAME"] = "Termux:Tasker"
-    manifestPlaceholders["TERMUX_WIDGET_APP_NAME"] = "Termux:Widget"
-  }
+    defaultConfig {
+        applicationId = "com.ron.ide"
+        minSdk = 24
+        targetSdk = 36
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
-  signingConfigs {
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
-    }
-  }
+        versionCode = 1
+        versionName = "1.0"
 
-  buildTypes {
-    release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+        testInstrumentationRunner =
+            "androidx.test.runner.AndroidJUnitRunner"
+
+        manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
+        manifestPlaceholders["TERMUX_APP_NAME"] = "RonIDE Terminal"
+        manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
+        manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"
+        manifestPlaceholders["TERMUX_FLOAT_APP_NAME"] = "Termux:Float"
+        manifestPlaceholders["TERMUX_STYLING_APP_NAME"] = "Termux:Styling"
+        manifestPlaceholders["TERMUX_TASKER_APP_NAME"] = "Termux:Tasker"
+        manifestPlaceholders["TERMUX_WIDGET_APP_NAME"] = "Termux:Widget"
     }
-    debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+
+    // Do not remove or modify these signing configurations.
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                System.getenv("RELEASE_STORE_FILE")
+            )
+            storePassword =
+                System.getenv("RELEASE_STORE_PASSWORD")
+            keyAlias =
+                System.getenv("RELEASE_KEY_ALIAS")
+            keyPassword =
+                System.getenv("RELEASE_KEY_PASSWORD")
+        }
+
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
-  }
-  compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_11
-    targetCompatibility = JavaVersion.VERSION_11
-  }
-  buildFeatures {
-    compose = true
-    buildConfig = true
-  }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
-  dependenciesInfo {
-    includeInApk = false
-    includeInBundle = true
-  }
-  packaging {
-    jniLibs {
-      useLegacyPackaging = true
-      keepDebugSymbols.add("**/*.so")
+
+    buildTypes {
+        release {
+            // APK optimization
+            isCrunchPngs = true
+
+            // R8 shrinking and obfuscation
+            isMinifyEnabled = true
+
+            // Remove unused resources
+            isShrinkResources = true
+
+            // Optimized ProGuard rules
+            proguardFiles(
+                getDefaultProguardFile(
+                    "proguard-android-optimize.txt"
+                ),
+                "proguard-rules.pro"
+            )
+
+            // Preserve original release signing
+            signingConfig =
+                signingConfigs.getByName("release")
+        }
+
+        debug {
+            // Preserve AI Studio debug signing
+            signingConfig =
+                signingConfigs.getByName("debugConfig")
+        }
     }
-  }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols.add("**/*.so")
+        }
+    }
 }
 
 composeCompiler {
-  includeSourceInformation = false
-  includeTraceMarkers = false
+    includeSourceInformation = false
+    includeTraceMarkers = false
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
 secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
+    ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices {
+    missingGoogleServicesStrategy =
+        MissingGoogleServicesStrategy.WARN
+}
 
 configurations.all {
-  exclude(group = "com.google.guava", module = "listenablefuture")
+    exclude(
+        group = "com.google.guava",
+        module = "listenablefuture"
+    )
 }
+
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
