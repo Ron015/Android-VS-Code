@@ -20,10 +20,12 @@ android {
     defaultConfig {
         applicationId = "com.ron.ide"
         minSdk = 24
-        targetSdk = 36
+        // Must remain 28: Android 10+ enforces W^X SELinux (EACCES) for targetSdk >= 29,
+        // which blocks executing Linux binaries (bash, apt, dpkg, etc.) from app data ($PREFIX/bin).
+        targetSdk = 28
 
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
@@ -41,9 +43,7 @@ android {
     // Do not remove or modify these signing configurations.
     signingConfigs {
         create("release") {
-            storeFile = file(
-                System.getenv("RELEASE_STORE_FILE")
-            )
+            storeFile = System.getenv("RELEASE_STORE_FILE")?.let { file(it) }
             storePassword =
                 System.getenv("RELEASE_STORE_PASSWORD")
             keyAlias =

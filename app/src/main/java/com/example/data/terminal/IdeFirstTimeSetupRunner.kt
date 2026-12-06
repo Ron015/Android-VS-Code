@@ -112,9 +112,13 @@ object IdeFirstTimeSetupRunner {
                 lastSnapshot = snapshot
             )
         }
+        if (!bashBin.canExecute()) {
+            runCatching { android.system.Os.chmod(bashBin.absolutePath, 448) }
+        }
 
         val script = """
             set -euo pipefail
+            mkdir -p "${'$'}PREFIX/var/cache/apt/archives/partial" "${'$'}PREFIX/var/lib/apt/lists/partial" "${'$'}PREFIX/var/lib/apt/lists/auxfiles" "${'$'}PREFIX/var/lib/apt/mirrors/partial" "${'$'}PREFIX/var/log/apt" "${'$'}PREFIX/var/lib/dpkg/updates" "${'$'}PREFIX/var/lib/dpkg/triggers" "${'$'}PREFIX/tmp"
             echo "__RONIDE_PHASE__:1:Updating package index..."
             apt-get update -o Acquire::Retries=2 -o Dpkg::Progress-Fancy=0
             echo "__RONIDE_PHASE__:2:Upgrading installed packages..."

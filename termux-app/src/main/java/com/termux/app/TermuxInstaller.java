@@ -640,6 +640,24 @@ final class TermuxInstaller {
         final String newFilesPath = TermuxConstants.TERMUX_FILES_DIR_PATH;
         final String newPrefixPath = TermuxConstants.TERMUX_PREFIX_DIR_PATH;
 
+        // Ensure all required APT & dpkg directories exist (bootstrap zip omits empty directories)
+        String[] requiredDirs = new String[]{
+            "tmp",
+            "var/cache/apt/archives/partial",
+            "var/lib/apt/lists/partial",
+            "var/lib/apt/lists/auxfiles",
+            "var/lib/apt/mirrors/partial",
+            "var/log/apt",
+            "var/lib/dpkg/info",
+            "var/lib/dpkg/updates",
+            "var/lib/dpkg/triggers",
+            "var/lib/dpkg/parts",
+            "var/lib/dpkg/alternatives"
+        };
+        for (String rel : requiredDirs) {
+            new File(prefixDir, rel).mkdirs();
+        }
+
         // Create dpkg instdir symlink so official dpkg unpacks official Termux .debs
         // (archived under ./data/data/com.termux/files/usr/...) directly into $PREFIX
         File dpkgRootDir = new File(newFilesPath, "dpkg-root");
@@ -709,7 +727,7 @@ final class TermuxInstaller {
                     "OLD=\"/data/data/com.termux/files\"\n" +
                     "NEW=\"" + newFilesPath + "\"\n" +
                     "[ \"$OLD\" = \"$NEW\" ] && exit 0\n" +
-                    "for d in \"" + newPrefixPath + "/bin\" \"" + newPrefixPath + "/etc/apt\" \"" + newPrefixPath + "/etc/profile.d\" \"" + newPrefixPath + "/libexec\"; do\n" +
+                    "for d in \"" + newPrefixPath + "/bin\" \"" + newPrefixPath + "/etc/apt\" \"" + newPrefixPath + "/etc/apt/apt.conf.d\" \"" + newPrefixPath + "/etc/apt/sources.list.d\" \"" + newPrefixPath + "/etc/profile.d\" \"" + newPrefixPath + "/libexec\"; do\n" +
                     "  [ -d \"$d\" ] || continue\n" +
                     "  for f in \"$d\"/*; do\n" +
                     "    [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue\n" +

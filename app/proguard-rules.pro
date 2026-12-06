@@ -43,18 +43,15 @@
 -dontwarn org.openjsse.**
 
 # ==========================================
-# Preserve JNI methods
+# Preserve Termux native JNI entry points
 # ==========================================
 
--keepclasseswithmembernames,includedescriptorclasses class * {
-    native <methods>;
+-keep class com.termux.app.TermuxInstaller {
+    *;
 }
-
-# ==========================================
-# Preserve annotations
-# ==========================================
-
--keepattributes *Annotation*
--keepattributes Signature
--keepattributes InnerClasses
--keepattributes EnclosingMethod
+-keep class com.termux.terminal.JNI {
+    *;
+}
+-keep class com.termux.shared.shell.** {
+    *;
+}
