@@ -24,8 +24,8 @@ android {
         // which blocks executing Linux binaries (bash, apt, dpkg, etc.) from app data ($PREFIX/bin).
         targetSdk = 28
 
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
@@ -105,6 +105,10 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+
+    lint {
+        disable += "ExpiredTargetSdkVersion"
     }
 
     dependenciesInfo {
