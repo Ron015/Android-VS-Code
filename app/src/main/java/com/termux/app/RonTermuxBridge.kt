@@ -10,8 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Package-level bridge inside `com.termux.app` to invoke [TermuxInstaller]
- * and launch [TermuxActivity] from RonIDE, including automatic in-place prefix relocation
- * for existing installations whose extracted scripts still reference `/data/data/com.termux/files`.
+ * and launch [TermuxActivity] directly using official unmodified `com.termux` paths.
  */
 object RonTermuxBridge {
 
@@ -25,10 +24,7 @@ object RonTermuxBridge {
             File(binDir, "apt").exists()
     }
 
-    fun isBootstrapReady(): Boolean {
-        val prefixDir = TermuxConstants.TERMUX_PREFIX_DIR
-        return isBootstrapExtracted() && File(prefixDir, ".ronide_bootstrap_v1").exists()
-    }
+    fun isBootstrapReady(): Boolean = isBootstrapExtracted()
 
     fun setupBootstrapIfNeeded(activity: Activity, onReady: () -> Unit) {
         if (isBootstrapReady()) {
@@ -40,20 +36,6 @@ object RonTermuxBridge {
         }
 
         val prefixDir = TermuxConstants.TERMUX_PREFIX_DIR
-        // Case 1: Bootstrap was already extracted on an earlier run, just missing com.ron.ide path relocation
-        if (isBootstrapExtracted()) {
-            Thread {
-                try {
-                    TermuxInstaller.relocatePrefixScripts(prefixDir)
-                } finally {
-                    setupInProgress.set(false)
-                    activity.runOnUiThread { onReady() }
-                }
-            }.start()
-            return
-        }
-
-        // Case 2: Stale/empty prefix without binaries — delete so TermuxInstaller extracts cleanly
         if (prefixDir.exists()) {
             FileUtils.deleteFile("stale empty termux prefix", prefixDir.absolutePath, true)
         }
@@ -74,14 +56,6 @@ object RonTermuxBridge {
 
     fun setupStorageSymlinksSync(context: Context): String? {
         return TermuxInstaller.setupStorageSymlinksSync(context)
-    }
-
-    fun ensureOfficialAptConfig(prefixDir: File) {
-        TermuxInstaller.ensureOfficialAptConfig(prefixDir)
-    }
-
-    fun relocatePrefixScripts(prefixDir: File) {
-        TermuxInstaller.relocatePrefixScripts(prefixDir)
     }
 
     fun launchNativeTermuxActivity(context: Context) {

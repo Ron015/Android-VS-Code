@@ -18,19 +18,19 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.ron.ide"
+        applicationId = "com.termux"
         minSdk = 24
         // Must remain 28: Android 10+ enforces W^X SELinux (EACCES) for targetSdk >= 29,
         // which blocks executing Linux binaries (bash, apt, dpkg, etc.) from app data ($PREFIX/bin).
         targetSdk = 28
 
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 10
+        versionName = "1.0.9"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
 
-        manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
+        manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.termux"
         manifestPlaceholders["TERMUX_APP_NAME"] = "RonIDE Terminal"
         manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
         manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"

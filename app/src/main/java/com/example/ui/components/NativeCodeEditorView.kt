@@ -14,9 +14,14 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.OverScroller
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,8 +42,11 @@ import com.example.ui.theme.SyntaxPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private class SyntaxFgSpan(color: Int) : ForegroundColorSpan(color)
 private class SyntaxBgSpan(color: Int) : BackgroundColorSpan(color)
@@ -101,11 +109,31 @@ class NativeCodeEditText(context: Context) : EditText(context) {
     }
 
     private var cachedLineCount = 1
+    private var cachedMaxLineWidthPx = -1
     private var appliedPalette: SyntaxPalette? = null
     private var appliedFontSizeSp: Int = -1
     private var appliedFontChoice: EditorFontChoice? = null
     private var appliedWordWrap: Boolean? = null
     private val fontCache = HashMap<EditorFontChoice, Typeface>(3)
+
+    // Real native Android kinetic scroller (smooth momentum fling, zero sticky dead-stop)
+    private val overScroller = OverScroller(context).apply {
+        setFriction(ViewConfiguration.getScrollFriction() * 0.85f)
+    }
+    private val viewConfig = ViewConfiguration.get(context)
+    private val touchSlopPx = viewConfig.scaledTouchSlop.toFloat()
+    private val minFlingVelocity = viewConfig.scaledMinimumFlingVelocity
+    private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity
+    private var velocityTracker: VelocityTracker? = null
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var scrollRemX = 0f
+    private var scrollRemY = 0f
+    private var isDragging = false
+    private var wasFlingingOnDown = false
 
     init {
         layoutParams = ViewGroup.LayoutParams(
@@ -140,6 +168,7 @@ class NativeCodeEditText(context: Context) : EditText(context) {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 if (suppressCallbacks) return
+                cachedMaxLineWidthPx = -1
                 val textStr = s?.toString().orEmpty()
                 val newLines = countNewlines(textStr) + 1
                 if (newLines != cachedLineCount) {
@@ -208,6 +237,7 @@ class NativeCodeEditText(context: Context) : EditText(context) {
         activeLinePaint.color = palette.activeLineBg.toArgb()
 
         setHorizontallyScrolling(!wordWrap)
+        cachedMaxLineWidthPx = -1
         updateGutterWidthForLines(cachedLineCount)
         invalidate()
     }
@@ -227,7 +257,9 @@ class NativeCodeEditText(context: Context) : EditText(context) {
         suppressCallbacks = true
         try {
             if (textDiffers || filePathChanged) {
+                if (!overScroller.isFinished) overScroller.abortAnimation()
                 setText(extText)
+                cachedMaxLineWidthPx = -1
                 cachedLineCount = countNewlines(extText) + 1
                 updateGutterWidthForLines(cachedLineCount)
                 if (filePathChanged) {
@@ -239,7 +271,7 @@ class NativeCodeEditText(context: Context) : EditText(context) {
                 targetStart.coerceIn(0, safeLen),
                 targetEnd.coerceIn(0, safeLen)
             )
-            if (filePathChanged || selDiffers) {
+            if (filePathChanged || textDiffers || (selDiffers && !isDragging && overScroller.isFinished)) {
                 bringPointIntoView(targetStart.coerceIn(0, safeLen))
             }
         } finally {
@@ -268,6 +300,219 @@ class NativeCodeEditText(context: Context) : EditText(context) {
             if (item.bgArgb != 0) {
                 editable.setSpan(SyntaxBgSpan(item.bgArgb), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        cachedMaxLineWidthPx = -1
+    }
+
+    private fun computeMaxScrollY(): Int {
+        val textLayout = layout ?: return 0
+        return max(0, textLayout.height + totalPaddingTop + totalPaddingBottom - height)
+    }
+
+    private fun computeMaxScrollX(): Int {
+        if (appliedWordWrap == true) return 0
+        val textLayout = layout ?: return 0
+        if (cachedMaxLineWidthPx < 0) {
+            var maxW = 0f
+            val count = textLayout.lineCount
+            for (i in 0 until count) {
+                val w = textLayout.getLineRight(i)
+                if (w > maxW) maxW = w
+            }
+            cachedMaxLineWidthPx = maxW.toInt()
+        }
+        val visibleCodeWidth = (width - totalPaddingLeft - totalPaddingRight).coerceAtLeast(0)
+        return max(0, cachedMaxLineWidthPx - visibleCodeWidth + codeRightPadPx)
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            recycleVelocityTracker()
+            velocityTracker = VelocityTracker.obtain()
+        }
+        velocityTracker?.addMovement(event)
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                wasFlingingOnDown = !overScroller.isFinished
+                if (wasFlingingOnDown) {
+                    overScroller.abortAnimation()
+                }
+                activePointerId = event.getPointerId(0)
+                downX = event.x
+                downY = event.y
+                lastX = downX
+                lastY = downY
+                scrollRemX = 0f
+                scrollRemY = 0f
+                isDragging = false
+                if (wasFlingingOnDown) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                activePointerId = event.getPointerId(index)
+                lastX = event.getX(index)
+                lastY = event.getY(index)
+                return if (isDragging) true else super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                val pointerIndex = event.actionIndex
+                if (event.getPointerId(pointerIndex) == activePointerId) {
+                    val newIndex = if (pointerIndex == 0) 1 else 0
+                    if (newIndex < event.pointerCount) {
+                        activePointerId = event.getPointerId(newIndex)
+                        lastX = event.getX(newIndex)
+                        lastY = event.getY(newIndex)
+                    }
+                }
+                return if (isDragging) true else super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return if (isDragging) true else super.onTouchEvent(event)
+                val x = event.getX(idx)
+                val y = event.getY(idx)
+
+                if (!isDragging) {
+                    val dist = hypot((x - downX).toDouble(), (y - downY).toDouble()).toFloat()
+                    if (dist > touchSlopPx) {
+                        isDragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        if (!wasFlingingOnDown) {
+                            val cancel = MotionEvent.obtain(event)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            super.onTouchEvent(cancel)
+                            cancel.recycle()
+                        }
+                        lastX = x
+                        lastY = y
+                        return true
+                    }
+                    return if (wasFlingingOnDown) true else super.onTouchEvent(event)
+                }
+
+                val maxX = computeMaxScrollX()
+                val maxY = computeMaxScrollY()
+                val rawDx = (lastX - x) + scrollRemX
+                val rawDy = (lastY - y) + scrollRemY
+                val stepX = rawDx.roundToInt()
+                val stepY = rawDy.roundToInt()
+                scrollRemX = rawDx - stepX
+                scrollRemY = rawDy - stepY
+
+                val targetX = if (maxX > 0) (scrollX + stepX).coerceIn(0, maxX) else 0
+                val targetY = (scrollY + stepY).coerceIn(0, maxY)
+                if (targetX != scrollX || targetY != scrollY) {
+                    scrollTo(targetX, targetY)
+                    awakenScrollBars()
+                }
+                lastX = x
+                lastY = y
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val handledDrag = isDragging
+                val stoppedFling = wasFlingingOnDown
+                if (handledDrag) {
+                    val vt = velocityTracker
+                    if (vt != null) {
+                        vt.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                        val maxX = computeMaxScrollX()
+                        val maxY = computeMaxScrollY()
+                        var vx = if (maxX > 0) -vt.getXVelocity(activePointerId).toInt() else 0
+                        var vy = if (maxY > 0) -vt.getYVelocity(activePointerId).toInt() else 0
+
+                        // Lock dominant axis during fast flings so vertical scrolls never drift sideways
+                        if (abs(vy) > abs(vx) * 2.2f) {
+                            vx = 0
+                        } else if (abs(vx) > abs(vy) * 2.2f) {
+                            vy = 0
+                        }
+
+                        if (abs(vx) >= minFlingVelocity || abs(vy) >= minFlingVelocity) {
+                            overScroller.fling(scrollX, scrollY, vx, vy, 0, maxX, 0, maxY)
+                            awakenScrollBars()
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                }
+                isDragging = false
+                wasFlingingOnDown = false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                recycleVelocityTracker()
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (handledDrag || stoppedFling) {
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                isDragging = false
+                wasFlingingOnDown = false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                recycleVelocityTracker()
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return super.onTouchEvent(event)
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if ((event.source and InputDevice.SOURCE_CLASS_POINTER) != 0 &&
+            event.action == MotionEvent.ACTION_SCROLL
+        ) {
+            val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            if (vScroll != 0f || hScroll != 0f) {
+                if (!overScroller.isFinished) overScroller.abortAnimation()
+                val stepPx = (lineHeight.coerceAtLeast(24) * 3)
+                val maxX = computeMaxScrollX()
+                val maxY = computeMaxScrollY()
+                val targetX = (scrollX + (hScroll * stepPx).roundToInt()).coerceIn(0, maxX)
+                val targetY = (scrollY - (vScroll * stepPx).roundToInt()).coerceIn(0, maxY)
+                if (targetX != scrollX || targetY != scrollY) {
+                    scrollTo(targetX, targetY)
+                    awakenScrollBars()
+                }
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun computeScroll() {
+        super.computeScroll()
+        if (overScroller.computeScrollOffset()) {
+            val maxX = computeMaxScrollX()
+            val maxY = computeMaxScrollY()
+            val targetX = overScroller.currX.coerceIn(0, maxX)
+            val targetY = overScroller.currY.coerceIn(0, maxY)
+            if (scrollX != targetX || scrollY != targetY) {
+                scrollTo(targetX, targetY)
+            }
+            awakenScrollBars()
+            postInvalidateOnAnimation()
         }
     }
 
@@ -392,6 +637,8 @@ class NativeCodeEditText(context: Context) : EditText(context) {
     }
 
     fun cleanup() {
+        if (!overScroller.isFinished) overScroller.abortAnimation()
+        recycleVelocityTracker()
         removeCallbacks(selectionSyncRunnable)
         onUserTextOrSelectionChanged = null
     }

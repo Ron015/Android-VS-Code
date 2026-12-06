@@ -76,13 +76,7 @@ object IdeFirstTimeSetupRunner {
         context: Context,
         onProgress: (percent: Int, detail: String) -> Unit
     ): String? = withContext(Dispatchers.IO) {
-        val error = RonTermuxBridge.setupBootstrapSync(context.applicationContext, onProgress)
-        if (error == null) {
-            runCatching {
-                RonTermuxBridge.ensureOfficialAptConfig(TermuxConstants.TERMUX_PREFIX_DIR)
-            }
-        }
-        error
+        RonTermuxBridge.setupBootstrapSync(context.applicationContext, onProgress)
     }
 
     suspend fun runStorageSetupStep(context: Context): String? = withContext(Dispatchers.IO) {
@@ -93,13 +87,10 @@ object IdeFirstTimeSetupRunner {
         context: Context,
         onUpdate: (AptDownloadSnapshot) -> Unit
     ): AptStepResult = withContext(Dispatchers.IO) {
-        val prefixDir = TermuxConstants.TERMUX_PREFIX_DIR
         val prefixBin = TermuxConstants.TERMUX_BIN_PREFIX_DIR
-        val prefixLib = TermuxConstants.TERMUX_LIB_PREFIX_DIR
         val homeDir = TermuxConstants.TERMUX_HOME_DIR.apply { mkdirs() }
-        val tmpDir = TermuxConstants.TERMUX_TMP_PREFIX_DIR.apply { mkdirs() }
-
-        RonTermuxBridge.relocatePrefixScripts(prefixDir)
+        TermuxConstants.TERMUX_TMP_PREFIX_DIR.mkdirs()
+        File(TermuxConstants.TERMUX_PREFIX_DIR, "var/cache/apt/archives/partial").mkdirs()
 
         val bashBin = File(prefixBin, "bash").takeIf { it.exists() }
             ?: File(prefixBin, "sh").takeIf { it.exists() }
@@ -118,7 +109,6 @@ object IdeFirstTimeSetupRunner {
 
         val script = """
             set -euo pipefail
-            mkdir -p "${'$'}PREFIX/var/cache/apt/archives/partial" "${'$'}PREFIX/var/lib/apt/lists/partial" "${'$'}PREFIX/var/lib/apt/lists/auxfiles" "${'$'}PREFIX/var/lib/apt/mirrors/partial" "${'$'}PREFIX/var/log/apt" "${'$'}PREFIX/var/lib/dpkg/updates" "${'$'}PREFIX/var/lib/dpkg/triggers" "${'$'}PREFIX/tmp"
             echo "__RONIDE_PHASE__:1:Updating package index..."
             apt-get update -o Acquire::Retries=2 -o Dpkg::Progress-Fancy=0
             echo "__RONIDE_PHASE__:2:Upgrading installed packages..."
@@ -134,28 +124,21 @@ object IdeFirstTimeSetupRunner {
         pb.redirectErrorStream(true)
 
         val env = pb.environment()
-        env["PREFIX"] = prefixDir.absolutePath
-        env["HOME"] = homeDir.absolutePath
-        env["TMPDIR"] = tmpDir.absolutePath
-        env["PATH"] = "${prefixBin.absolutePath}:${homeDir.absolutePath}/.local/bin:/system/bin:/system/xbin:/sbin"
-        if (prefixLib.isDirectory) {
-            env["LD_LIBRARY_PATH"] = prefixLib.absolutePath
+        env.clear()
+        val officialEnv = com.termux.shared.shell.TermuxShellUtils.buildEnvironment(
+            context.applicationContext,
+            false,
+            homeDir.absolutePath
+        )
+        for (entry in officialEnv) {
+            val idx = entry.indexOf('=')
+            if (idx > 0) {
+                env[entry.substring(0, idx)] = entry.substring(idx + 1)
+            }
         }
-        val certFile = File(prefixDir, "etc/tls/cert.pem").absolutePath
-        env["SSL_CERT_FILE"] = certFile
-        env["SSL_CERT_DIR"] = File(prefixDir, "etc/tls/certs").absolutePath
-        env["CURL_CA_BUNDLE"] = certFile
-        env["GIT_SSL_CAINFO"] = certFile
-        val aptConf = File(prefixDir, "etc/apt/apt.conf.d/99-ronide.conf")
-        if (aptConf.exists()) {
-            env["APT_CONFIG"] = aptConf.absolutePath
-        }
-        env["DPKG_ADMINDIR"] = File(prefixDir, "var/lib/dpkg").absolutePath
         env["DEBIAN_FRONTEND"] = "noninteractive"
         env["APT_LISTCHANGES_FRONTEND"] = "none"
         env["TERM"] = "dumb"
-        env["LANG"] = "en_US.UTF-8"
-        env.remove("LD_PRELOAD")
 
         val logs = ArrayDeque<String>(64)
         var process: Process? = null

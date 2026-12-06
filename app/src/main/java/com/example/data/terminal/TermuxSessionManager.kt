@@ -158,11 +158,10 @@ class TermuxSessionManager(
     }
 
     /**
-     * Ensures official Termux APT config, pre-installed x11-repo/tur-repo sources,
-     * and the `termux-x11` helper CLI are ready off the main thread.
+     * Ensures the lightweight `termux-x11` helper CLI is available for the embedded X11 display.
      */
     fun prewarmShellProbe() {
-        ensurePreinstalledReposAndX11(TermuxConstants.TERMUX_PREFIX_DIR)
+        ensureX11CliHelper(TermuxConstants.TERMUX_PREFIX_DIR)
     }
 
     fun invalidateShellProbeCache() = Unit
@@ -206,11 +205,10 @@ class TermuxSessionManager(
         val safeDir = if (workingDir.exists() && workingDir.isDirectory) workingDir else appContext.filesDir
         val prefixDir = TermuxConstants.TERMUX_PREFIX_DIR
         val prefixBin = TermuxConstants.TERMUX_BIN_PREFIX_DIR
-        val prefixLib = TermuxConstants.TERMUX_LIB_PREFIX_DIR
 
-        ensurePreinstalledReposAndX11(prefixDir)
+        ensureX11CliHelper(prefixDir)
 
-        val envMap = buildEnvMap(safeDir, prefixDir, prefixBin, prefixLib)
+        val envMap = buildEnvMap(safeDir, prefixBin)
         val launch = resolveOfficialShellLaunch(prefixBin)
         val env = envMap.entries.map { "${it.key}=${it.value}" }.toTypedArray()
 
@@ -239,18 +237,9 @@ class TermuxSessionManager(
 
     private fun buildEnvMap(
         safeDir: File,
-        prefixDir: File,
-        prefixBin: File,
-        prefixLib: File
+        prefixBin: File
     ): LinkedHashMap<String, String> {
-        val homeDir = TermuxConstants.TERMUX_HOME_DIR.apply { mkdirs() }
         val hasBash = File(prefixBin, "bash").exists()
-        val tmpDir = if (hasBash) {
-            TermuxConstants.TERMUX_TMP_PREFIX_DIR.apply { mkdirs() }
-        } else {
-            appContext.cacheDir
-        }
-
         val isFailSafe = !hasBash && !File(prefixBin, "sh").exists()
         val envClient = TermuxShellEnvironmentClient()
         val baseEnv = runCatching {
@@ -264,50 +253,15 @@ class TermuxSessionManager(
                 envMap[entry.substring(0, idx)] = entry.substring(idx + 1)
             }
         }
-        envMap["TERM"] = "xterm-256color"
-        envMap["COLORTERM"] = "truecolor"
-        envMap["LANG"] = "en_US.UTF-8"
-        envMap["HOME"] = homeDir.absolutePath
-        envMap["PREFIX"] = prefixDir.absolutePath
-        if (hasBash) {
-            envMap["SHELL"] = File(prefixBin, "bash").absolutePath
-        }
-        envMap["TMPDIR"] = tmpDir.absolutePath
-        envMap["PWD"] = safeDir.absolutePath
-        envMap["PATH"] = "${prefixBin.absolutePath}:${homeDir.absolutePath}/.local/bin:/system/bin:/system/xbin:/sbin:/vendor/bin"
-        if (prefixLib.isDirectory) {
-            envMap["LD_LIBRARY_PATH"] = prefixLib.absolutePath
-        }
-        val terminfoDir = File(prefixDir, "share/terminfo")
-        envMap["TERMINFO"] = terminfoDir.absolutePath
-        envMap["TERMINFO_DIRS"] = terminfoDir.absolutePath
-        val certFile = File(prefixDir, "etc/tls/cert.pem").absolutePath
-        envMap["SSL_CERT_FILE"] = certFile
-        envMap["SSL_CERT_DIR"] = File(prefixDir, "etc/tls/certs").absolutePath
-        envMap["CURL_CA_BUNDLE"] = certFile
-        envMap["GIT_SSL_CAINFO"] = certFile
-        envMap["REQUESTS_CA_BUNDLE"] = certFile
-        envMap["NODE_EXTRA_CA_CERTS"] = certFile
         envMap["PS1"] = "RonIDE$ "
-        envMap["INPUTRC"] = File(prefixDir, "etc/inputrc").absolutePath
-        envMap["MANPATH"] = File(prefixDir, "share/man").absolutePath
-        envMap["PKG_CONFIG_PATH"] = "${File(prefixDir, "lib/pkgconfig").absolutePath}:${File(prefixDir, "share/pkgconfig").absolutePath}"
-        envMap["XDG_CONFIG_HOME"] = File(homeDir, ".config").absolutePath
-        envMap["XDG_DATA_HOME"] = File(homeDir, ".local/share").absolutePath
-        envMap["XDG_CACHE_HOME"] = File(homeDir, ".cache").absolutePath
-        envMap["XDG_RUNTIME_DIR"] = tmpDir.absolutePath
+
+        // Environment variables required by the embedded Termux:X11 display server
         val activeDisplayNum = com.termux.x11.TermuxX11Manager.getInstance().activeDisplayNumber
         envMap["DISPLAY"] = "127.0.0.1:$activeDisplayNum"
         envMap["GDK_BACKEND"] = "x11"
         envMap["QT_QPA_PLATFORM"] = "xcb"
         envMap["SDL_VIDEODRIVER"] = "x11"
         envMap["LIBGL_ALWAYS_SOFTWARE"] = "1"
-        val aptConf = File(prefixDir, "etc/apt/apt.conf.d/99-ronide.conf")
-        if (aptConf.exists()) {
-            envMap["APT_CONFIG"] = aptConf.absolutePath
-        }
-        envMap["DPKG_ADMINDIR"] = File(prefixDir, "var/lib/dpkg").absolutePath
-        envMap.remove("LD_PRELOAD")
         return envMap
     }
 
@@ -497,14 +451,11 @@ class TermuxSessionManager(
     }
 
     /**
-     * Ensures official APT/dpkg configuration, pre-installed `tur-repo` & `x11-repo`,
-     * and the `$PREFIX/bin/termux-x11` CLI exist without overriding any official Termux commands.
+     * Ensures the lightweight `$PREFIX/bin/termux-x11` helper CLI exists for the embedded X11 display.
      */
-    fun ensurePreinstalledReposAndX11(prefixDir: File) {
+    fun ensureX11CliHelper(prefixDir: File) {
         if (!prefixDir.exists()) return
         runCatching {
-            RonTermuxBridge.ensureOfficialAptConfig(prefixDir)
-
             val binDir = File(prefixDir, "bin").apply { mkdirs() }
             val x11Bin = File(binDir, "termux-x11")
             val x11Script = """

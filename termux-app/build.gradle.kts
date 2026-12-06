@@ -8,7 +8,7 @@ android {
 
   defaultConfig {
     minSdk = 24
-    manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.ron.ide"
+    manifestPlaceholders["TERMUX_PACKAGE_NAME"] = "com.termux"
     manifestPlaceholders["TERMUX_APP_NAME"] = "Termux"
     manifestPlaceholders["TERMUX_API_APP_NAME"] = "Termux:API"
     manifestPlaceholders["TERMUX_BOOT_APP_NAME"] = "Termux:Boot"
