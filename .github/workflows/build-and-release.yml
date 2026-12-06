@@ -16,29 +16,18 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.arch }} APK
+    name: Build Signed APKs
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64-v8a
-            abi: arm64-v8a
-          - arch: armeabi-v7a
-            abi: armeabi-v7a
-          - arch: x86
-            abi: x86
-          - arch: x86_64
-            abi: x86_64
-
     steps:
+      # Checkout source
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # Setup JDK 17
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
@@ -46,151 +35,194 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Detect Version
+      # Cache Android SDK
+      - name: Cache Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android
+            ${{ env.ANDROID_HOME }}/platforms
+            ${{ env.ANDROID_HOME }}/build-tools
+            ${{ env.ANDROID_HOME }}/platform-tools
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle.properties', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
+
+      # Detect app version
+      - name: Get App Version
         id: version
         shell: bash
         run: |
-          VERSION=$(grep -h -m1 -E '^[[:space:]]*versionName[[:space:]]*=' \
-            app/build.gradle.kts 2>/dev/null |
-            sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          VERSION=""
 
-          if [ -z "$VERSION" ]; then
-            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]+' \
-              app/build.gradle 2>/dev/null |
-              sed -E "s/.*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/")
+          if [ -f app/build.gradle.kts ]; then
+            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]*=' app/build.gradle.kts \
+              | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          elif [ -f app/build.gradle ]; then
+            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]+' app/build.gradle \
+              | sed -E "s/.*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/")
           fi
 
-          test -n "$VERSION" || {
-            echo "Could not detect versionName"
-            exit 1
-          }
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Release Keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          test -n "$KEYSTORE_BASE64"
-          echo "$KEYSTORE_BASE64" | base64 --decode \
-            > "$RUNNER_TEMP/release.jks"
-          test -s "$RUNNER_TEMP/release.jks"
-
-      - name: Build Architecture APK
-        env:
-          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          ABI: ${{ matrix.abi }}
-        run: |
-          chmod +x gradlew
-
-          ./gradlew :app:assembleRelease \
-            -PreactNativeArchitectures="$ABI" \
-            -PabiFilters="$ABI" \
-            --build-cache \
-            --parallel \
-            --no-daemon \
-            --configure-on-demand
-
-      - name: Prepare APK
-        env:
-          ABI: ${{ matrix.abi }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          mkdir -p release
-
-          APK=$(find app/build/outputs/apk/release \
-            -name "*.apk" -type f | head -n 1)
-
-          test -n "$APK" || {
-            echo "APK not found for $ABI"
-            exit 1
-          }
-
-          cp "$APK" \
-            "release/Android-VS-Code-${VERSION}-${ABI}.apk"
-
-      - name: Verify APK
-        run: |
-          APK=$(find release -name "*.apk" -type f | head -n 1)
-
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
-            -name apksigner -type f | sort -V | tail -n 1)
-
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
-
-      - name: Upload Architecture Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Android-VS-Code-${{ steps.version.outputs.version }}-${{ matrix.arch }}
-          path: release/*.apk
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-
-      - name: Cleanup Keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks"
-
-  publish:
-    name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Detect Version
-        id: version
-        shell: bash
-        run: |
-          VERSION=$(grep -h -m1 -E '^[[:space:]]*versionName[[:space:]]*=' \
-            app/build.gradle.kts 2>/dev/null |
-            sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
-
           if [ -z "$VERSION" ]; then
-            VERSION=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]+' \
-              app/build.gradle 2>/dev/null |
-              sed -E "s/.*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/")
+            echo "ERROR: Could not detect versionName."
+            exit 1
           fi
 
-          test -n "$VERSION"
+          TAG="v${VERSION}"
+
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Download All APKs
-        uses: actions/download-artifact@v4
-        with:
-          pattern: Android-VS-Code-${{ steps.version.outputs.version }}-*
-          path: release
-          merge-multiple: true
+          echo "App Version: $VERSION"
+          echo "Release Tag: $TAG"
 
-      - name: Generate Checksums
-        run: |
-          cd release
-          ls -lh *.apk
-          sha256sum *.apk > SHA256SUMS.txt
-
+      # Prevent duplicate releases
       - name: Check Existing Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists."
+            echo "ERROR: Release $TAG already exists."
+            echo "Increment versionName before publishing."
             exit 1
           fi
 
-      - name: Create Tag and Release
+      # Setup release keystore
+      - name: Setup Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || {
+            echo "Missing RELEASE_KEYSTORE_BASE64"
+            exit 1
+          }
+
+          echo "$KEYSTORE_BASE64" | base64 --decode \
+            > "$RUNNER_TEMP/release.jks"
+
+          test -s "$RUNNER_TEMP/release.jks"
+
+      # Build all ABI APKs + Universal APK
+      - name: Build Release APKs
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+
+          ./gradlew :app:assembleRelease \
+            --build-cache \
+            --parallel \
+            --no-daemon \
+            --configure-on-demand
+
+      # Prepare all APKs
+      - name: Prepare Release APKs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_DIR="app/build/outputs/apk/release"
+
+          mkdir -p release
+
+          declare -A FOUND
+
+          for APK in "$APK_DIR"/*.apk; do
+            [ -f "$APK" ] || continue
+
+            NAME=$(basename "$APK")
+
+            case "$NAME" in
+              *universal*)
+                ABI="universal"
+                ;;
+              *arm64-v8a*)
+                ABI="arm64-v8a"
+                ;;
+              *armeabi-v7a*)
+                ABI="armeabi-v7a"
+                ;;
+              *x86_64*)
+                ABI="x86_64"
+                ;;
+              *x86*)
+                ABI="x86"
+                ;;
+              *)
+                echo "Unknown APK: $NAME"
+                exit 1
+                ;;
+            esac
+
+            if [[ -n "${FOUND[$ABI]:-}" ]]; then
+              echo "Duplicate APK: $ABI"
+              exit 1
+            fi
+
+            FOUND[$ABI]=1
+
+            cp "$APK" \
+              "release/Android-VS-Code-${VERSION}-${ABI}.apk"
+          done
+
+          # Verify all five APKs exist
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64 universal; do
+            if [[ -z "${FOUND[$ABI]:-}" ]]; then
+              echo "Missing APK: $ABI"
+              exit 1
+            fi
+          done
+
+          # Generate SHA256 checksums
+          cd release
+
+          sha256sum *.apk > SHA256SUMS.txt
+
+          echo "Release APKs:"
+          ls -lh
+
+      # Verify APK signatures
+      - name: Verify APK Signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+
+          test -n "$APKSIGNER"
+
+          for APK in release/*.apk; do
+            echo "Verifying: $APK"
+
+            "$APKSIGNER" verify \
+              --verbose \
+              --print-certs \
+              "$APK"
+          done
+
+      # Upload workflow artifact
+      - name: Upload Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-VS-Code-${{ steps.version.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      # Create Git tag and GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -209,3 +241,9 @@ jobs:
             --title "Android VS Code v${VERSION}" \
             --generate-notes \
             --latest
+
+      # Cleanup keystore
+      - name: Cleanup Keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
