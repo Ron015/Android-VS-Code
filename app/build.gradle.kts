@@ -118,6 +118,24 @@ android {
             keepDebugSymbols.add("**/*.so")
         }
     }
+
+    // Separate APKs for each CPU architecture + Universal APK
+    splits {
+        abi {
+            isEnable = true
+
+            reset()
+
+            include(
+                "arm64-v8a",
+                "armeabi-v7a",
+                "x86",
+                "x86_64"
+            )
+
+            isUniversalApk = true
+        }
+    }
 }
 
 composeCompiler {
